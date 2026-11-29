@@ -501,7 +501,7 @@ SPEC の前書きに従い、仮置きにも未決にも書かれていない細
 - 選んだときの見え方(2026-11-28 利用者が見本から選んだ): 選んだ物は今のまま(青い枠)。つながっている文字は、うすい青の点線の枠(F。前は青い下線)。その線は青くするだけで太さはそのまま(3。前は太い青)。文字の所は今までどおり線を隠す。
 
 ## BURESUTO のスマホ用アプリ(APK)1 段目(2026-11-28。質問票 br-1128c)
-- YuriiNote のスマホ用アプリ(android/)を写して BURESUTO 用に作り変えた(net.yurii.buresuto・名前 BURESUTO 雑記・アイコン)。これからは BURESUTO の APK だけ使う(利用者)。作り方: sh android/build-apk.sh → downloads/BURESUTO-zakki.apk(git に入れる。配布版にも同梱)。
+- YuriiNote のスマホ用アプリ(android/)を写して BURESUTO 用に作り変えた(net.yurii.buresuto・名前 BURESUTO・アイコン)。これからは BURESUTO の APK だけ使う(利用者)。作り方: sh android/build-apk.sh → downloads/BURESUTO-memo.apk(git に入れる。配布版にも同梱)。
 - タブ: 雑記・日記(種類ごと=時系列記録)・ノート(1 件ずつ書き、「子を書く」「横に書く」でつなぐ)・紙(紙のカードを撮る)・タスク(新しく)・写真。録音は外した。
 - タスク: 期限の日・知らせる時刻・繰り返し(毎日・毎週・毎月)・🔔。済みにすると、繰り返しは次の期限へ。期限の知らせは Android のアラーム(TaskAlarm.kt。再起動のあとも組み直す。知らせを押すとタスクのタブ)。長押しでごみ箱へ。
 - アラーム(定期の「今まで何してた」)は YuriiNote と同じ。
