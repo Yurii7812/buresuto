@@ -68,9 +68,9 @@ export async function listDevices(): Promise<{ serial: string; state: string }[]
 /** スマホ用アプリの APK: 配布版は resources、作業フォルダは downloads(android/build-apk.sh が置く)と gradle の出力の新しい方 */
 export function apkPath(appDir: string): string | null {
   const res = (process as { resourcesPath?: string }).resourcesPath;
-  const packaged = res && path.join(res, "BURESUTO-memo.apk");
+  const packaged = res && path.join(res, "BURESUTO-zakki.apk");
   if (packaged && existsSync(packaged)) return packaged;
-  const c = [path.join(appDir, "downloads/BURESUTO-memo.apk"), path.join(appDir, "android/app/build/outputs/apk/fast/app-fast.apk")]
+  const c = [path.join(appDir, "downloads/BURESUTO-zakki.apk"), path.join(appDir, "android/app/build/outputs/apk/fast/app-fast.apk")]
     .filter((f) => existsSync(f))
     .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
   return c[0] ?? null;
@@ -78,7 +78,7 @@ export function apkPath(appDir: string): string | null {
 
 /** スマホにアプリを入れる(USB) */
 export async function install(apk: string | null, say: (s: string) => void = () => {}): Promise<{ ok: boolean; message: string }> {
-  if (!apk) return { ok: false, message: "スマホ用アプリのファイルが見つかりません(downloads/BURESUTO-memo.apk)。sh android/build-apk.sh で作れます。" };
+  if (!apk) return { ok: false, message: "スマホ用アプリのファイルが見つかりません(downloads/BURESUTO-zakki.apk)。sh android/build-apk.sh で作れます。" };
   const r = await ready(false);
   if ("error" in r) return { ok: false, message: r.error };
   say("スマホに入れています…");

@@ -14,7 +14,7 @@ import android.os.Build
 import org.json.JSONObject
 import java.util.Calendar
 
-/** 定期の通知（「今まで何してた？」）。押すと、今日のメモ帳の入力が開く。初めは、オフ。 */
+/** 定期の通知（「今まで何してた？」）。押すと、今日の雑記の入力が開く。初めは、オフ。 */
 object Alarm {
     const val CHANNEL = "bresuto_alarm_v1"
     const val EXTRA_PROMPT = "prompt"
@@ -39,7 +39,7 @@ object Alarm {
     fun ensureChannel(ctx: Context) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(CHANNEL) == null) {
-            val ch = NotificationChannel(CHANNEL, "定期のメモ", NotificationManager.IMPORTANCE_HIGH)
+            val ch = NotificationChannel(CHANNEL, "定期の雑記", NotificationManager.IMPORTANCE_HIGH)
             ch.description = "今まで何をしていたかを書くための通知"
             ch.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
                 AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
@@ -83,7 +83,7 @@ object Alarm {
         prefs(ctx).edit().putBoolean("prompt", true).apply()
         val open = Intent(ctx, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP; putExtra(EXTRA_PROMPT, true) }
         val pi = PendingIntent.getActivity(ctx, REQ + 1, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val b = Notification.Builder(ctx, CHANNEL).setSmallIcon(R.drawable.ic_note).setContentTitle("今まで何してた？").setContentText("押すと、今日のメモ帳に書けます")
+        val b = Notification.Builder(ctx, CHANNEL).setSmallIcon(R.drawable.ic_note).setContentTitle("今まで何してた？").setContentText("押すと、今日の雑記に書けます")
             .setContentIntent(pi).setAutoCancel(true).setCategory(Notification.CATEGORY_ALARM)
         if (silent) b.setOnlyAlertOnce(true).setSound(null).setVibrate(null)   // 音なしで出し直す（鳴っている音を止める）
         val n = b.build()

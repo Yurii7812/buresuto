@@ -130,7 +130,7 @@ main{flex:1;min-height:0;display:flex;flex-direction:column;position:relative}
 .sheet select,.row select{padding:7px 8px;border:1px solid var(--line);border-radius:9px;background:var(--bg)}
 .toast{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 60px);transform:translateX(-50%);background:var(--fg);color:var(--bg);border-radius:999px;padding:8px 16px;font-size:13px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:9;white-space:nowrap;max-width:92vw;overflow:hidden;text-overflow:ellipsis}
 .toast.on{opacity:.93}
-/* メモ帳・日記: チャットの吹き出し。時刻は、吹き出しの左となり */
+/* 雑記・日記: チャットの吹き出し。時刻は、吹き出しの左となり */
 #memo-list,#diary-list{display:flex;flex-direction:column;gap:6px;padding:10px 12px 12px}
 .entry{border:0;padding:0;gap:8px;align-items:flex-end;justify-content:flex-end}
 .entry time{padding:0 0 4px;min-width:0;max-width:96px;text-align:right}
@@ -164,7 +164,7 @@ main{flex:1;min-height:0;display:flex;flex-direction:column;position:relative}
 </style>
 </head>
 <body>
-<div class="top"><h1 id="ttl">メモ帳</h1><button class="ib" id="b-stamp" aria-label="行ごとの時刻を表示・非表示">⏱️</button><button class="ib" id="b-alarm" aria-label="定期の通知（アラーム）">⏰</button><button class="ib" id="b-clear" aria-label="PC に取り込み済みのものを、全部、スマホから消す" title="PC に取り込み済みのものを、全部消す">🗑️</button></div>
+<div class="top"><h1 id="ttl">雑記</h1><button class="ib" id="b-stamp" aria-label="行ごとの時刻を表示・非表示">⏱️</button><button class="ib" id="b-alarm" aria-label="定期の通知（アラーム）">⏰</button><button class="ib" id="b-clear" aria-label="PC に取り込み済みのものを、全部、スマホから消す" title="PC に取り込み済みのものを、全部消す">🗑️</button></div>
 <main>
   <section class="pane on" id="p-memo">
     <div class="datebar"><button class="ib" data-day="-1" data-for="memo" aria-label="前の日">◀</button><label class="datebtn"><b id="memo-date"></b><input type="date" id="memo-pick" aria-label="日付を選ぶ"></label><button class="chip" data-today="memo" id="memo-today" hidden>今日へ</button><button class="ib" data-day="1" data-for="memo" aria-label="次の日">▶</button></div>
@@ -251,7 +251,7 @@ main{flex:1;min-height:0;display:flex;flex-direction:column;position:relative}
   </section>
 </main>
 <div class="selbar" id="selbar" hidden><button class="chip" id="sel-all">全部</button><span id="sel-n"></span><span class="grow"></span><button class="chip danger" id="sel-del">🗑️ ごみ箱へ</button><button class="chip" id="sel-x">やめる</button></div>
-<nav class="tabs"><button data-t="memo" class="on"><span>📒</span>メモ帳</button><button data-t="diary"><span>📔</span>日記</button><button data-t="notes"><span>📝</span>ノート</button><button data-t="paper"><span>📷</span>紙</button><button data-t="task"><span>✅</span>タスク</button><button data-t="files"><span>🖼️</span>写真</button></nav>
+<nav class="tabs"><button data-t="memo" class="on"><span>📒</span>雑記</button><button data-t="diary"><span>📔</span>日記</button><button data-t="notes"><span>📝</span>ノート</button><button data-t="paper"><span>📷</span>紙</button><button data-t="task"><span>✅</span>タスク</button><button data-t="files"><span>🖼️</span>写真</button></nav>
 <div class="sheet" id="sheet" hidden><div class="bar"><input id="sheet-q" placeholder="🔎 リンクするノートを探す（ID・題）" autocomplete="off"><button class="ib" id="sheet-x" aria-label="やめる">✖️</button></div><div class="help">押すと、<b>->ID</b> が入ります</div><div class="res" id="sheet-res"></div></div>
 <div class="sheet act" id="act" hidden><div class="ah" id="act-h"></div><div id="act-b"></div><button class="ai" id="act-x">やめる</button></div>
 <div class="sheet" id="trashsheet" hidden><div class="bar"><b style="flex:1;font-size:16px;line-height:44px">🗑️ ごみ箱（スマホ）</b><button class="chip" id="trash-empty">空にする</button><button class="ib" id="trash-x" aria-label="閉じる">✖️</button></div><div class="help">消した写真・録音です。「戻す」で元に戻せます。</div><div class="res" id="trash-res"></div></div>
@@ -274,7 +274,7 @@ main{flex:1;min-height:0;display:flex;flex-direction:column;position:relative}
 </div>
 <div class="sheet" id="alarmsheet" hidden style="top:auto;border-radius:18px 18px 0 0;padding-bottom:max(12px,env(safe-area-inset-bottom))">
   <div class="bar" style="padding-bottom:0"><b style="flex:1;font-size:16px;line-height:44px">⏰ 定期の通知（今まで何してた？）</b><button class="ib" id="alarm-x" aria-label="閉じる">✖️</button></div>
-  <div class="help" style="padding:4px 14px 8px">時間になると通知が出ます。押すと、今日のメモ帳の入力が開きます。</div>
+  <div class="help" style="padding:4px 14px 8px">時間になると通知が出ます。押すと、今日の雑記の入力が開きます。</div>
   <label class="row"><input type="checkbox" id="al-on"><span class="t">通知を使う</span></label>
   <div class="row"><span class="t">間隔</span><input class="num" type="number" id="al-min" inputmode="numeric" min="1" max="1440" step="1"><span>分ごと</span></div>
   <div class="row"><span class="t">時間帯</span><input class="num" type="number" id="al-from" inputmode="numeric" min="0" max="24" step="1"><span>時 〜</span><input class="num" type="number" id="al-to" inputmode="numeric" min="0" max="24" step="1"><span>時</span></div>
@@ -402,10 +402,10 @@ $('#fmt-x').onclick = () => { $('#fmtsheet').hidden = true; };
 
 // ---- タブ
 let tab = 'memo', memoDay = today(), diaryDay = today(), kind = Native.pref('kind') || '日記', editing = null;
-const TITLES = { memo: 'メモ帳', diary: '日記', notes: 'ノート', paper: '紙', edit: 'ノート', name: '紙に名前を付ける', split: '見開きを分ける', rec: '録音', files: '写真・ファイル', task: 'タスク' };
+const TITLES = { memo: '雑記', diary: '日記', notes: 'ノート', paper: '紙', edit: 'ノート', name: '紙に名前を付ける', split: '見開きを分ける', rec: '録音', files: '写真・ファイル', task: 'タスク' };
 const FULL = new Set(['edit', 'name', 'split']);   // 下のタブを隠す画面
 function show(t) {
-  if (t === 'memo' && tab !== 'memo') memoDay = today();    // メモ帳・日記は、いつも今日を開く（日付を選ぶと、その日を開く）
+  if (t === 'memo' && tab !== 'memo') memoDay = today();    // 雑記・日記は、いつも今日を開く（日付を選ぶと、その日を開く）
   if (t === 'diary' && tab !== 'diary') diaryDay = today();
   tab = t; $$('.pane').forEach(p => { if (p.parentElement.tagName === 'MAIN') p.classList.toggle('on', p.id === 'p-' + t); });
   const tb = t === 'edit' ? 'notes' : t === 'name' || t === 'split' ? 'paper' : t;
@@ -504,7 +504,7 @@ function scheduleTasks() {
   Native.taskAlarms(JSON.stringify(taskModel().filter(t => !t.done && t.notify && t.due).map(t => ({ id: t.id, text: t.text, at: at(t) })).filter(x => x.at > Date.now())));
 }
 
-// ==== メモ帳・日記（チャット）====
+// ==== 雑記・日記（チャット）====
 // 吹き出しを長押し → メンション（同じ日は ->(n)、別の日は ->日付(n)）・消す
 const chatItems = (type, day, k) => items.filter(i => i.d.type === type && (type === 'memo' ? String(i.d.at).slice(0, 10) === day : (i.d.kind || '日記') === k && i.d.date === day)).sort((a, b) => (a.d.at || '').localeCompare(b.d.at || '') || a.name.localeCompare(b.name));
 function chatList(sel, hintSel, arr) {
@@ -1120,7 +1120,7 @@ window.onBack = () => {
   return false;
 };
 window.reload = () => { load(); draw(); };   // PC につないだあと、Native から呼ぶ
-// アプリに戻ってきたとき: しばらく離れていたら、今日に戻す。通知から来たら、今日のメモ帳の入力へ
+// アプリに戻ってきたとき: しばらく離れていたら、今日に戻す。通知から来たら、今日の雑記の入力へ
 let lastActive = Date.now();
 window.openTask = () => { lastActive = Date.now(); load(); show('task'); };
 window.resumeToday = () => {

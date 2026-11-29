@@ -116,8 +116,8 @@
     ],
     "extraResources": [
       {
-        "from": "downloads/BURESUTO-memo.apk",
-        "to": "BURESUTO-memo.apk"
+        "from": "downloads/BURESUTO-zakki.apk",
+        "to": "BURESUTO-zakki.apk"
       }
     ]
   }
