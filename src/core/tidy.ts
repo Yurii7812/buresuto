@@ -82,6 +82,7 @@ const THRU = 0.5; // 線の上の文字を離す強さ
 const VERT = 1.8; // 縦は離れて感じる(縦に詰まらせない)
 const ANCHOR = 0.05; // 最初の形へ戻す強さ
 const HUB = 6; // 線がこれ以上の物は、つながっている物が全員まわりに並べる長さで(× 0.65)
+const DENSE = 1.0; // 込み入った集まりの線を長くする強さ
 const INFLATE = 1.0; // 詰まった所を広げるときの余白(つながっていない物の隙間 × この割合)
 
 /**
@@ -106,7 +107,11 @@ function stressSeed(movable: Box[], E: [string, string][], gap: number, freeGap:
   for (const [a, b] of E) {
     const i = idx.get(a), j = idx.get(b);
     if (i === undefined || j === undefined || i === j) continue;
-    const L = Math.max(edgeLen(movable[i], movable[j]), ring[i], ring[j]) * (1 + jitter * 0.3 * (hash(a + b + seed) * 2 - 1));
+    // 込み入った集まり(線の両端に、同じ物がつながっている = 三角形が多い所)ほど線を長く。
+    // 互いにつながり合った物が、全員同じ距離に固まらないように(2026-11-30 利用者「密集しすぎ」)
+    const common = nb[i].filter((k) => nb[j].includes(k)).length;
+    const busy = 1 + DENSE * Math.sqrt(common);
+    const L = Math.max(edgeLen(movable[i], movable[j]) * busy, ring[i], ring[j]) * (1 + jitter * 0.3 * (hash(a + b + seed) * 2 - 1));
     adj[i].push({ j, L });
     adj[j].push({ j: i, L });
   }
