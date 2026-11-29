@@ -529,6 +529,23 @@ export class Vault {
     return true;
   }
 
+  /** 引用の、このボードでだけの色(undefined = 元の色に戻す)。元のノードは変えない(2026-11-30 修正20) */
+  setRefLook(group: string, child: string, look: { color?: number | null; fill?: number | null }): boolean {
+    const g = this.nodes.get(group);
+    if (!g || !g.refs.some((m) => m.id === child)) return false;
+    this.tx(() => {
+      const gm = this.mut(group);
+      const m = gm.refs.find((r) => r.id === child)!;
+      for (const k of ["color", "fill"] as const) {
+        if (!(k in look)) continue;
+        const v = look[k];
+        if (v === null || v === undefined) delete m[k];
+        else m[k] = v;
+      }
+    });
+    return true;
+  }
+
   removeRef(group: string, child: string): boolean {
     const g = this.nodes.get(group);
     if (!g || !g.refs.some((m) => m.id === child)) return false;

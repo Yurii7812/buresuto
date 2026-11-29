@@ -41,3 +41,33 @@ describe("整理", () => {
     expect([...a]).not.toEqual([...c]);
   });
 });
+
+import { stackInOrder } from "../src/core/arrange";
+import { parseNode, serializeNode } from "../src/core/frontmatter";
+
+describe("修正20", () => {
+  it("つながっていない物の隙間を広げると、つながっていない物どうしが離れる", () => {
+    const items = messy(10, 7);
+    const L: [string, string][] = [["n0", "n1"], ["n1", "n2"]];
+    const near = (m: Map<string, { x: number; y: number }>) => {
+      const a = apply(items, m).filter((i) => !["n0", "n1", "n2"].includes(i.id));
+      const g = (p: TidyItem["r"], q: TidyItem["r"]) => Math.hypot(Math.max(0, Math.max(p.x, q.x) - Math.min(p.x + p.w, q.x + q.w)), Math.max(0, Math.max(p.y, q.y) - Math.min(p.y + p.h, q.y + q.h)));
+      return a.reduce((s, x) => s + Math.min(...a.filter((y) => y !== x).map((y) => g(x.r, y.r))), 0) / a.length;
+    };
+    expect(near(tidyLayout(items, [], L, { freeGap: 120 }))).toBeGreaterThan(near(tidyLayout(items, [], L, { freeGap: 20 })) + 30);
+  });
+  it("並べ替え: 指定の順に、左上から縦一列", () => {
+    const items: TidyItem[] = [{ id: "a", r: { x: 50, y: 300, w: 40, h: 20 } }, { id: "b", r: { x: 10, y: 100, w: 60, h: 30 } }, { id: "c", r: { x: 200, y: 50, w: 30, h: 20 } }];
+    const m = stackInOrder(items, ["c", "a", "b"]);
+    expect(m.get("c")).toEqual({ x: 10, y: 50 });
+    expect(m.get("a")).toEqual({ x: 10, y: 82 });
+    expect(m.get("b")).toEqual({ x: 10, y: 114 });
+  });
+  it("引用の、このボードだけの色はファイルに残る", () => {
+    const src = "---\nid: aaaaaaaaaa\ntitle: 箱\ntype: group\nmembers: []\nrefs:\n  - { id: bbbbbbbbbb, x: 1, y: 2, color: 3, fill: 5 }\n---\n";
+    const n = parseNode(src, "aaaaaaaaaa");
+    expect(n.refs[0]).toMatchObject({ id: "bbbbbbbbbb", color: 3, fill: 5 });
+    expect(serializeNode(n)).toContain("color: 3");
+    expect(parseNode(serializeNode(n), "aaaaaaaaaa").refs[0]).toMatchObject({ color: 3, fill: 5 });
+  });
+});

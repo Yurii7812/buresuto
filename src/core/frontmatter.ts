@@ -63,6 +63,8 @@ export function parseNode(src: string, fallbackId: string): TDNode {
           .map((m) => {
             const o: Member = { id: str(m.id), x: num(m.x), y: num(m.y) };
             if (typeof m.w === "number" && m.w > 0) o.w = m.w;
+            if (typeof m.color === "number" && m.color >= 0) o.color = m.color;
+            if (typeof m.fill === "number" && m.fill >= 0) o.fill = m.fill;
             return o;
           })
       : [];
@@ -188,7 +190,7 @@ export function serializeNode(n: TDNode): string {
     }
     if (n.refs.length) {
       L.push("refs:");
-      for (const m of n.refs) L.push(`  - ${flowMap({ id: m.id, x: round(m.x), y: round(m.y), w: m.w === undefined ? undefined : round(m.w) })}`);
+      for (const m of n.refs) L.push(`  - ${flowMap({ id: m.id, x: round(m.x), y: round(m.y), w: m.w === undefined ? undefined : round(m.w), color: m.color, fill: m.fill })}`);
     }
     if (n.strokes.length) {
       L.push("strokes:");

@@ -150,6 +150,21 @@ export function spreadFrom(items: ArrItem[], factor: number, obstacles: ArrItem[
   return out;
 }
 
+/** 並べ替え(2026-11-30 修正20): order の順に、選んだ物の左上から縦一列に並べる(左をそろえる) */
+export function stackInOrder(items: ArrItem[], order: string[], spacing = 12): Map<string, { x: number; y: number }> {
+  const by = new Map(items.map((i) => [i.id, i]));
+  const list = order.map((id) => by.get(id)).filter((i): i is ArrItem => !!i);
+  const moves = new Map<string, { x: number; y: number }>();
+  if (list.length < 2) return moves;
+  const x0 = Math.min(...list.map((i) => i.r.x));
+  let y = Math.min(...list.map((i) => i.r.y));
+  for (const i of list) {
+    moves.set(i.id, { x: Math.round(x0), y: Math.round(y) });
+    y += i.r.h + spacing;
+  }
+  return moves;
+}
+
 /** 選んだ物をそろえる: 縦 = 左をそろえて上から順に、横 = 上をそろえて左から順に(順番は今の並びのまま) */
 export function alignItems(items: ArrItem[], axis: "v" | "h", spacing = axis === "v" ? 12 : 28): Map<string, { x: number; y: number }> {
   const out = new Map<string, { x: number; y: number }>();

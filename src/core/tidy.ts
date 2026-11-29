@@ -12,15 +12,17 @@ export interface TidyItem {
   r: Rect;
 }
 export interface TidyOptions {
-  /** ふつうの隙間(px) */
+  /** 線でつながっている物どうしの隙間(px) */
   gap: number;
+  /** つながっていない物どうしの隙間(px。2026-11-30 修正20 利用者「別に指定したい」) */
+  freeGap: number;
   /** ばらつき(0〜1)。組ごとに隙間を ±この割合ずらす */
   jitter: number;
   /** ばらつきの出方を変える数 */
   seed: number;
   iterations?: number;
 }
-export const TIDY_DEFAULTS: TidyOptions = { gap: 34, jitter: 0.3, seed: 1 };
+export const TIDY_DEFAULTS: TidyOptions = { gap: 34, freeGap: 34, jitter: 0.3, seed: 1 };
 
 type Box = { id: string; x: number; y: number; w: number; h: number };
 type P2 = { x: number; y: number };
@@ -79,14 +81,15 @@ const VERT = 1.8; // 縦は離れて感じる(縦に詰まらせない)
 
 /** 新しい左上を返す(movable の全部) */
 export function tidyLayout(movableIn: TidyItem[], fixedIn: TidyItem[], links: [string, string][], opts: Partial<TidyOptions> = {}): Map<string, { x: number; y: number }> {
-  const { gap, jitter, seed } = { ...TIDY_DEFAULTS, ...opts };
+  const { gap, freeGap, jitter, seed } = { ...TIDY_DEFAULTS, ...opts };
+  const wide = Math.max(gap, freeGap);
   const iters = opts.iterations ?? 500;
   const movable: Box[] = movableIn.map(({ id, r }) => ({ id, ...r }));
   if (!movable.length) return new Map();
   // 遠い fixed は関係ないので外す(速さのため)
   const bx0 = Math.min(...movable.map((n) => n.x)), by0 = Math.min(...movable.map((n) => n.y));
   const bx1 = Math.max(...movable.map((n) => n.x + n.w)), by1 = Math.max(...movable.map((n) => n.y + n.h));
-  const reach = 500 + gap * 6;
+  const reach = 500 + wide * 6;
   const fixed: Box[] = fixedIn
     .map(({ id, r }) => ({ id, ...r }))
     .filter((n) => n.x + n.w > bx0 - reach && n.x < bx1 + reach && n.y + n.h > by0 - reach && n.y < by1 + reach);
@@ -109,7 +112,7 @@ export function tidyLayout(movableIn: TidyItem[], fixedIn: TidyItem[], links: [s
     return [clip(A, B), clip(B, A)];
   };
   const c0 = movable.reduce((s, n) => ({ x: s.x + C(n).x / movable.length, y: s.y + C(n).y / movable.length }), { x: 0, y: 0 });
-  const span = Math.sqrt(movable.reduce((s, n) => s + (n.w + gap * 2) * (n.h + gap * 3), 0));
+  const span = Math.sqrt(movable.reduce((s, n) => s + (n.w + wide * 2) * (n.h + wide * 3), 0));
   // 動く物が関わる線だけで力を見る(どちらの端も fixed の線は、よける相手としてだけ使う)
   const movingEdge = (e: [string, string]) => mov.has(e[0]) || mov.has(e[1]);
   for (let it = 0; it < iters; it++) {
@@ -130,7 +133,8 @@ export function tidyLayout(movableIn: TidyItem[], fixedIn: TidyItem[], links: [s
         const L = Math.hypot(ux, uy) || 1;
         ux /= L; uy /= L;
         if (!ux && !uy) ux = hash(A.id + B.id) - 0.5;
-        const want = gap * jit(A.id < B.id ? A.id + "|" + B.id : B.id + "|" + A.id) * (1 + 0.8 * uy * uy);
+        const key = A.id < B.id ? A.id + "|" + B.id : B.id + "|" + A.id;
+        const want = (seen.has(key) ? gap : freeGap) * jit(key) * (1 + 0.8 * uy * uy);
         const d = Math.max(r.d, -40);
         if (d >= want * 2) continue; // 遠い物どうしは押し合わない(つながっていない物が飛んでいかないように)
         const f = d < want ? (want - d) * 0.6 + 2 : (want * want) / (d * d + 1);

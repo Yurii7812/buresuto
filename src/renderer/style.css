@@ -196,8 +196,20 @@ input, textarea { font: inherit; color: inherit; }
 .poslabel { font-size: 11px; color: var(--muted); }
 /* 引用(ほかのグループの物を見せているだけ): 点線の枠 */
 /* 引用は緑の枠(2026-11-25 修正11) */
-.node.ref { outline: 2px solid var(--quote, #3f9f5f); outline-offset: 3px; border-radius: 6px; }
-.node.ref.selected { outline: 2px solid var(--accent); }
+/* 引用(2026-11-30 修正20): 文字には何も重ねず、左に少しあけて うすい線を 1 本だけ。カーソル・選択のときだけ濃くし、上に出どころ */
+.node.ref::before, .node.alias::before, .node.t-text.cite::before {
+  content: ""; position: absolute; left: -9px; top: 3px; bottom: 3px; width: 2px; border-radius: 1px; pointer-events: none;
+  background: color-mix(in srgb, var(--quote, #3f9f5f) 45%, transparent); transition: background .15s;
+}
+.node.ref:hover::before, .node.alias:hover::before, .node.t-text.cite:hover::before,
+.node.ref.selected::before, .node.alias.selected::before, .node.t-text.cite.selected::before { background: var(--quote, #3f9f5f); }
+.q-src {
+  position: absolute; left: -9px; bottom: calc(100% + 3px); font-size: 11px; line-height: 1.2; font-weight: 400;
+  color: var(--quote, #3f9f5f); white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .15s;
+}
+.q-src::before { content: "↗ "; }
+.node:hover > .q-src, .node.selected > .q-src { opacity: 1; }
+body.capturing .q-src { display: none; }
 .face { border-radius: 6px; overflow: hidden; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25); background: var(--card); }
 .hexface { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; border: 1px solid var(--line); color: var(--fg); }
 .hf-num { font-size: 11px; color: var(--muted); }
@@ -1082,8 +1094,7 @@ kbd { display: inline-block; min-width: 1.6em; text-align: center; font-family: 
 
 /* ---------- ノートの文章の引用(2026-11-26 修正14) ---------- */
 /* ボードの引用の文字: 緑の枠(ほかの引用と同じ)。長い文章は折り返す */
-.node.t-text.cite { outline: 2px solid var(--quote, #3f9f5f); outline-offset: 3px; border-radius: 6px; white-space: pre-wrap; max-width: 380px; text-align: left; }
-.node.t-text.cite.selected { outline-color: var(--accent); }
+.node.t-text.cite { white-space: pre-wrap; max-width: 380px; text-align: left; }
 /* ノートの中の、引用されている所: 緑の点線の下線(リンクの色にはしない) */
 .ProseMirror a[href^="#q-"] { color: inherit; text-decoration: underline dotted var(--quote, #3f9f5f); text-decoration-thickness: 2px; text-underline-offset: 4px; cursor: pointer; }
 .ProseMirror .flash { background: color-mix(in srgb, var(--quote, #3f9f5f) 28%, transparent); border-radius: 3px; transition: background 0.4s; }
@@ -1217,7 +1228,8 @@ body.capturing .canvas, body.capturing .canvas * { cursor: none !important; }
   padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px;
   background: var(--panel); color: var(--fg); box-shadow: var(--shadow); font-size: 12.5px;
 }
-.tidy-slider { display: grid; grid-template-columns: 4.5em 1fr 3.4em; align-items: center; gap: 6px; }
+.tidy-slider { display: grid; grid-template-columns: 1fr 3.4em; align-items: center; gap: 2px 6px; }
+.tidy-slider span { grid-column: 1 / -1; }
 .tidy-slider span { color: var(--muted); }
 .tidy-slider output { text-align: right; font-variant-numeric: tabular-nums; }
 .tidy-slider input { width: 100%; min-width: 0; }

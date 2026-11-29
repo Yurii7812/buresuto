@@ -1,7 +1,7 @@
 // 無限キャンバス(SPEC 4.2)。1 つのグループの中身(所属 + 引用)とペンの線を描き、操作をデータの操作に翻訳する。
 import { freeOffset, gap, placeAround, segHitsRect, type Rect } from "../core/placement";
 import { flattenOutline, layoutOutline, layoutPastedOutline, parseOutlineGraph, type OutlineLink, type OutlineNode } from "../core/outline";
-import { alignItems, resolveOverlaps, spreadFrom, type ArrItem } from "../core/arrange";
+import { alignItems, resolveOverlaps, spreadFrom, stackInOrder, type ArrItem } from "../core/arrange";
 import { tidyLayout, TIDY_DEFAULTS, type TidyItem, type TidyOptions } from "../core/tidy";
 import { fromJsonCanvas, toOutlineText } from "../core/share";
 import { readZipEntry } from "./unzip";
@@ -51,7 +51,7 @@ const tidyPrefs: TidyOptions = (() => {
 })();
 function saveTidy(): void {
   try {
-    localStorage.setItem(TIDY_KEY, JSON.stringify({ gap: tidyPrefs.gap, jitter: tidyPrefs.jitter, seed: tidyPrefs.seed }));
+    localStorage.setItem(TIDY_KEY, JSON.stringify({ gap: tidyPrefs.gap, freeGap: tidyPrefs.freeGap, jitter: tidyPrefs.jitter, seed: tidyPrefs.seed }));
   } catch {
     /* 覚えられなくても動く */
   }
@@ -503,6 +503,8 @@ export class Canvas {
         el = this.nodeEl(n, m.ref);
         el.dataset.sig = sig;
       }
+      this.applyLook(el, n, m);
+      if (m.ref || n.type === "alias" || (n.type === "text" && n.cite)) this.quoteSource(el, n);
       el.style.left = m.x + "px";
       el.style.top = m.y + "px";
       // 画像の幅は置いた場所ごと(引用先でも別々に)
@@ -890,6 +892,49 @@ export class Canvas {
     if (ig) items.push({ label: T.openIsland, action: () => this.host.openGroup(ig) });
     if (this.host.openBeside) items.push({ label: T.openBeside, action: () => this.host.openBeside!(id) });
     showMenu(x, y, items);
+  }
+
+  /** 引用の、このボードでだけの色(refs の color・fill、ボードの中の引用は自分の色)。無ければ元の色 */
+  private quoteLook(id: string): { color: number; fill: number } | null {
+    const n = this.v.get(id);
+    if (!n) return null;
+    if (n.type === "alias") {
+      const t = n.target ? this.v.get(n.target) : undefined;
+      return { color: n.color ?? t?.color ?? 0, fill: n.fill ?? t?.fill ?? 0 };
+    }
+    const m = this.v.refsOf(this.group).find((r) => r.id === id);
+    return m ? { color: m.color ?? n.color ?? 0, fill: m.fill ?? n.fill ?? 0 } : null;
+  }
+  private applyLook(el: HTMLElement, n: TDNode, m: { ref: boolean }): void {
+    if (!m.ref && n.type !== "alias") return;
+    const look = this.quoteLook(n.id);
+    if (!look) return;
+    for (const c of [...el.classList]) if (/^[cf]\d+$/.test(c)) el.classList.remove(c);
+    if (look.color) el.classList.add("c" + look.color);
+    if (look.fill) el.classList.add("f" + look.fill);
+  }
+  /** 引用の出どころ(カーソル・選択のときだけ上に小さく出す。2026-11-30 修正20) */
+  private quoteSource(el: HTMLElement, n: TDNode): void {
+    let name = "";
+    if (n.type === "text" && n.cite) name = this.v.get(parseCite(n.cite)?.note ?? "")?.title || T.untitled;
+    else if (n.type === "alias") name = "";
+    else {
+      const g = this.v.parentsOf(n.id).find((p) => p !== this.group);
+      name = g ? (g === ROOT_ID ? T.home : this.v.get(g)?.title || T.untitledGroup) : "";
+    }
+    let tag = el.querySelector<HTMLElement>(":scope > .q-src");
+    if (!name) return void tag?.remove();
+    if (!tag) el.append((tag = h("span", { class: "q-src", "aria-hidden": "true" })));
+    if (tag.textContent !== name) tag.textContent = name;
+  }
+  /** 色を変える。引用はこのボードでだけ(元のノードは変えない。2026-11-30 修正20) */
+  private setLook(ids: string[], key: "color" | "fill", c: number): void {
+    this.v.tx(() => {
+      for (const i of ids) {
+        if (this.v.isRefIn(this.group, i)) this.v.setRefLook(this.group, i, { [key]: c });
+        else this.v.update(i, { [key]: c });
+      }
+    });
   }
 
   private signature(n: TDNode, ref: boolean): string {
@@ -2594,6 +2639,7 @@ export class Canvas {
       "div",
       { class: "tidy-panel", hidden: true, role: "group", "aria-label": T.tidySettings },
       slider(T.tidyGap, 12, 90, () => tidyPrefs.gap, (v) => (tidyPrefs.gap = v), (v) => `${v}px`),
+      slider(T.tidyFreeGap, 12, 160, () => tidyPrefs.freeGap, (v) => (tidyPrefs.freeGap = v), (v) => `${v}px`),
       slider(T.tidyJitter, 0, 70, () => Math.round(tidyPrefs.jitter * 100), (v) => (tidyPrefs.jitter = v / 100), (v) => `${v}%`),
       shuffle,
       h("small", { class: "tidy-hint", text: T.tidyHint }),
@@ -2637,6 +2683,33 @@ export class Canvas {
     if (!moves.size) return void (again || toast(T.arrOrganizeNothing));
     this.v.tx(() => this.applyMoves(moves));
     this.tidySession = { group: this.group, ids, depth: this.v.undoDepth() };
+  }
+
+  /** 並べ替え(2026-11-30 修正20): 名前順(数は数として)・作った順・直した順(新しい物が上)・色ごと。縦一列に */
+  sortSelection(by: "name" | "created" | "updated" | "color"): void {
+    if (this.readOnly || this.selection.size < 2) return;
+    const items = this.arrItems(this.selection);
+    const coll = new Intl.Collator("ja", { numeric: true, sensitivity: "base" });
+    const node = (id: string) => {
+      const n = this.v.get(id)!;
+      return n.type === "alias" && n.target ? this.v.get(n.target) ?? n : n;
+    };
+    const name = (id: string) => node(id).title.replace(/\s+/g, " ").trim();
+    const look = (id: string) => this.quoteLook(id) ?? { color: node(id).color ?? 0, fill: node(id).fill ?? 0 };
+    const rank = (c: number) => (c ? c : 99); // 色なしは最後
+    const cmp: Record<typeof by, (a: string, b: string) => number> = {
+      name: (a, b) => coll.compare(name(a), name(b)),
+      created: (a, b) => (node(a).created ?? "").localeCompare(node(b).created ?? "") || coll.compare(name(a), name(b)),
+      updated: (a, b) => (node(b).updated ?? "").localeCompare(node(a).updated ?? "") || coll.compare(name(a), name(b)),
+      color: (a, b) => rank(look(a).fill) - rank(look(b).fill) || rank(look(a).color) - rank(look(b).color) || coll.compare(name(a), name(b)),
+    };
+    const order = items.map((i) => i.id).sort(cmp[by]);
+    const moves = stackInOrder(items, order);
+    for (const i of items) {
+      const m = moves.get(i.id);
+      if (m && m.x === Math.round(i.r.x) && m.y === Math.round(i.r.y)) moves.delete(i.id);
+    }
+    if (moves.size) this.v.tx(() => this.applyMoves(moves));
   }
 
   alignSelection(axis: "v" | "h"): void {
@@ -2709,7 +2782,7 @@ export class Canvas {
     if (ids.length && !this.edgeSel.size && !e.ctrlKey && !e.altKey && !e.metaKey && /^[0-8]$/.test(e.key)) {
       const tg = ids.filter((i) => this.fillable(i));
       if (tg.length) {
-        this.v.tx(() => tg.forEach((i) => this.v.update(i, { fill: Number(e.key) })));
+        this.setLook(tg, "fill", Number(e.key));
         return true;
       }
     }
@@ -3266,8 +3339,8 @@ export class Canvas {
 
   // ---------- 右クリックのメニュー ----------
   private colorItem(ids: string[]): MenuItem {
-    const cur = this.v.get(ids[0])?.color ?? 0;
-    const set = (c: number) => this.v.tx(() => ids.forEach((i) => this.v.update(i, { color: c })));
+    const cur = this.quoteLook(ids[0])?.color ?? this.v.get(ids[0])?.color ?? 0;
+    const set = (c: number) => this.setLook(ids, "color", c);
     return {
       label: T.color,
       swatches: Array.from({ length: PRESET_COLORS + 1 }, (_, c) => ({ color: c, title: c ? `${T.color} ${c}` : T.colorNone, active: c === cur, action: () => set(c) })),
@@ -3275,14 +3348,15 @@ export class Canvas {
   }
 
   private fillable(id: string): boolean {
-    const n = this.v.get(id);
-    return !!n && !this.isQuote(id) && ((n.type === "text" && !n.file && !n.paper) || n.type === "note");
+    let n = this.v.get(id);
+    if (n?.type === "alias") n = n.target ? this.v.get(n.target) : undefined; // 引用は、このボードでだけの背景にできる
+    return !!n && ((n.type === "text" && !n.file && !n.paper) || n.type === "note");
   }
 
   /** 文字の背景の色 */
   private fillItem(ids: string[]): MenuItem {
-    const cur = this.v.get(ids[0])?.fill ?? 0;
-    const set = (c: number) => this.v.tx(() => ids.forEach((i) => this.v.update(i, { fill: c })));
+    const cur = this.quoteLook(ids[0])?.fill ?? this.v.get(ids[0])?.fill ?? 0;
+    const set = (c: number) => this.setLook(ids, "fill", c);
     return {
       label: T.fill,
       swatches: Array.from({ length: PRESET_COLORS + 1 }, (_, c) => ({ color: c, title: c ? `${T.fill} ${c}` : T.fillNone, active: c === cur, key: String(c), action: () => set(c) })),
@@ -3380,6 +3454,10 @@ export class Canvas {
             { label: T.arrOrganize, desc: T.arrOrganizeTip, action: () => this.organizeSelection() },
             { label: T.arrAlignV, action: () => this.alignSelection("v") },
             { label: T.arrAlignH, action: () => this.alignSelection("h") },
+            { label: T.arrSortName, desc: T.arrSortDesc, action: () => this.sortSelection("name") },
+            { label: T.arrSortCreated, desc: T.arrSortDesc, action: () => this.sortSelection("created") },
+            { label: T.arrSortUpdated, desc: T.arrSortDesc, action: () => this.sortSelection("updated") },
+            { label: T.arrSortColor, desc: T.arrSortDesc, action: () => this.sortSelection("color") },
           ] : []),
         ],
       });

@@ -513,7 +513,7 @@ test("修正19: 整理の横の設定でつまみを出し、動かすとすぐ�
   const first = await geometry();
   expect(first).not.toEqual(before);
   // 隙間を広げると、並び直して全体が広がる
-  await panel.getByLabel("隙間").fill("80");
+  await panel.getByLabel("つながっている物の隙間").fill("80");
   const spread = (rs: { x: number; y: number; w: number; h: number }[]) => Math.max(...rs.map((r) => r.x + r.w)) - Math.min(...rs.map((r) => r.x)) + Math.max(...rs.map((r) => r.y + r.h)) - Math.min(...rs.map((r) => r.y));
   await expect.poll(async () => spread(await geometry())).toBeGreaterThan(spread(first) + 40);
   await shot("tidy-panel");
@@ -525,7 +525,46 @@ test("修正19: 整理の横の設定でつまみを出し、動かすとすぐ�
   await page.evaluate(() => (window as any).__app.canvas.el.focus());
   await page.keyboard.press("Control+z");
   await expect.poll(geometry).toEqual(before);
-  await panel.getByLabel("隙間").fill("34");
+  await panel.getByLabel("つながっている物の隙間").fill("34");
+});
+
+test("修正20: 名前順に並べる(数は数の順)・引用の色はこのボードだけ・引用は左の線", async () => {
+  const ids = await page.evaluate(() => {
+    const { canvas, vault } = (window as any).__app;
+    const a = vault.create({ type: "text", title: "修正10", group: canvas.group, x: 400, y: 100 }).id;
+    const b = vault.create({ type: "text", title: "修正2", group: canvas.group, x: 100, y: 300 }).id;
+    const c = vault.create({ type: "text", title: "修正1", group: canvas.group, x: 250, y: 200 }).id;
+    const box = vault.create({ type: "group", title: "元の箱", group: canvas.group, x: 700, y: 400 }).id;
+    const orig = vault.create({ type: "text", title: "元の文", group: box, x: 0, y: 0 }).id;
+    vault.update(orig, { color: 1 });
+    vault.addRef(canvas.group, orig, 600, 200);
+    canvas.renderNow();
+    canvas.setSelection([a, b, c]);
+    canvas.sortSelection("name");
+    return { a, b, c, box, orig };
+  });
+  const pos = await page.evaluate((ids) => {
+    const { canvas } = (window as any).__app;
+    return [ids.c, ids.b, ids.a].map((id: string) => canvas.rectOf(id));
+  }, ids);
+  expect(pos[0].y).toBeLessThan(pos[1].y);
+  expect(pos[1].y).toBeLessThan(pos[2].y);
+  expect(pos[0].x).toBe(pos[1].x);
+  // 引用の色を、このボードでだけ変える(元の文は赤のまま)
+  const quote = page.locator(`.node.ref[data-id="${ids.orig}"]`);
+  await expect(quote).toHaveClass(/\bc1\b/);
+  await quote.click({ button: "right" });
+  await page.getByRole("button", { name: /^(文字の色|文字色|色) 6$/ }).first().click();
+  await expect(quote).toHaveClass(/\bc6\b/);
+  expect(await page.evaluate((id) => (window as any).__app.vault.get(id).color, ids.orig)).toBe(1);
+  await settle();
+  const boxFile = Object.entries(mdFiles()).find(([, t]) => t.includes(`id: ${ids.orig}, x: 600`));
+  expect(boxFile?.[1]).toMatch(/color: 6/);
+  // 文字のまわりは何も重ねない(枠なし)。左に線
+  await page.evaluate(() => (window as any).__app.canvas.setSelection([]));
+  const look = await quote.evaluate((e) => ({ outline: getComputedStyle(e).outlineStyle, line: getComputedStyle(e, "::before").width }));
+  expect(look.outline).toBe("none");
+  expect(look.line).toBe("2px");
 });
 
 test("修正18: Backspace は選択を削除せず履歴へ戻り、Delete は削除する", async () => {
