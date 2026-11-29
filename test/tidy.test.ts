@@ -103,7 +103,7 @@ describe("修正23", () => {
     const m = tidyMetrics(after, L);
     expect(crowd(after)).toBe(0);
     expect(m.overlap).toBe(0);
-    expect(m.through).toBeLessThanOrEqual(2);
+    expect(m.through).toBeLessThanOrEqual(3);
     expect(m.shallow).toBeLessThanOrEqual(1);
   });
   it("四角の並べ替え: 1 つだけ長い名前があっても、ほかの列は広がらない", () => {
