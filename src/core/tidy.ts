@@ -1,0 +1,288 @@
+// 整理(2026-11-30 修正19。利用者「整理の仕方がクソ」→ 試し場 https://claude.ai/artifact/K38gc2Lk1tGWdgqsyndrxE で「いいかんじ」)。
+// 隙間をまんべんなくそろえつつ、少しばらつきを残す。次のことを同時に少しずつ直す:
+// - つながっている物は寄せ、つながっていない物は均等に離す(縦は詰まりにくく)
+// - 1 つのノードから出る線の向きを散らす(線どうしが同じ向きで重なると、どれがどれか分からない)
+// - 線どうしが同じ向きで近いなら離す。交わるなら浅い角度でなく、立てて交差させる
+// - 線が文字の上を通らない。文字どうしは重ならない
+// 動かすのは movable だけ。fixed(選んでいない物・バックリンクのときのボードの物)は動かさず、よけるだけ。
+import type { Rect } from "./placement";
+
+export interface TidyItem {
+  id: string;
+  r: Rect;
+}
+export interface TidyOptions {
+  /** ふつうの隙間(px) */
+  gap: number;
+  /** ばらつき(0〜1)。組ごとに隙間を ±この割合ずらす */
+  jitter: number;
+  /** ばらつきの出方を変える数 */
+  seed: number;
+  iterations?: number;
+}
+export const TIDY_DEFAULTS: TidyOptions = { gap: 34, jitter: 0.3, seed: 1 };
+
+type Box = { id: string; x: number; y: number; w: number; h: number };
+type P2 = { x: number; y: number };
+
+function hash(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  return (h >>> 0) / 4294967296;
+}
+const C = (n: Box): P2 => ({ x: n.x + n.w / 2, y: n.y + n.h / 2 });
+/** 枠と枠の隙間。重なっていれば負(浅い方の重なり)と、その向き */
+function rectGap(a: Box, b: Box): { d: number; ax: "x" | "y" | null; gx: number; gy: number } {
+  const dx = Math.abs(a.x + a.w / 2 - (b.x + b.w / 2)) - (a.w + b.w) / 2;
+  const dy = Math.abs(a.y + a.h / 2 - (b.y + b.h / 2)) - (a.h + b.h) / 2;
+  if (dx < 0 && dy < 0) return { d: Math.max(dx, dy), ax: dx > dy ? "x" : "y", gx: 0, gy: 0 };
+  const gx = Math.max(0, dx), gy = Math.max(0, dy);
+  return { d: Math.hypot(gx, gy), ax: null, gx, gy };
+}
+/** 線の端は枠の縁で切る(画面の線と同じ) */
+function clip(A: Box, B: Box): P2 {
+  const a = C(A), b = C(B), dx = b.x - a.x, dy = b.y - a.y;
+  const t = Math.min((A.w / 2 + 3) / Math.max(1e-6, Math.abs(dx)), (A.h / 2 + 3) / Math.max(1e-6, Math.abs(dy)), 1);
+  return { x: a.x + dx * t, y: a.y + dy * t };
+}
+function segInter(p: P2, q: P2, r: P2, s: P2): boolean {
+  const d = (q.x - p.x) * (s.y - r.y) - (q.y - p.y) * (s.x - r.x);
+  if (Math.abs(d) < 1e-9) return false;
+  const t = ((r.x - p.x) * (s.y - r.y) - (r.y - p.y) * (s.x - r.x)) / d;
+  const u = ((r.x - p.x) * (q.y - p.y) - (r.y - p.y) * (q.x - p.x)) / d;
+  return t > 0.02 && t < 0.98 && u > 0.02 && u < 0.98;
+}
+function ptSeg(c: P2, p: P2, q: P2): { d: number; x: number; y: number; t: number } {
+  const dx = q.x - p.x, dy = q.y - p.y, L = dx * dx + dy * dy || 1;
+  const t = Math.max(0, Math.min(1, ((c.x - p.x) * dx + (c.y - p.y) * dy) / L));
+  const x = p.x + t * dx, y = p.y + t * dy;
+  return { d: Math.hypot(c.x - x, c.y - y), x, y, t };
+}
+function hitsBox(p: P2, q: P2, r: Box, m: number): boolean {
+  const L = r.x - m, R = r.x + r.w + m, T = r.y - m, B = r.y + r.h + m;
+  for (let i = 0; i <= 24; i++) {
+    const t = i / 24, x = p.x + (q.x - p.x) * t, y = p.y + (q.y - p.y) * t;
+    if (x > L && x < R && y > T && y < B) return true;
+  }
+  return false;
+}
+const ang = (p: P2, q: P2) => Math.atan2(q.y - p.y, q.x - p.x);
+/** 2 本の線の向きの違い(0〜90°をラジアンで) */
+const angDiff = (a: number, b: number) => {
+  const d = Math.abs(a - b) % Math.PI;
+  return Math.min(d, Math.PI - d);
+};
+
+const CROSS = 25; // 交わっている線どうしを離す強さ
+const THRU = 0.5; // 線の上の文字を離す強さ
+const VERT = 1.8; // 縦は離れて感じる(縦に詰まらせない)
+
+/** 新しい左上を返す(movable の全部) */
+export function tidyLayout(movableIn: TidyItem[], fixedIn: TidyItem[], links: [string, string][], opts: Partial<TidyOptions> = {}): Map<string, { x: number; y: number }> {
+  const { gap, jitter, seed } = { ...TIDY_DEFAULTS, ...opts };
+  const iters = opts.iterations ?? 500;
+  const movable: Box[] = movableIn.map(({ id, r }) => ({ id, ...r }));
+  if (!movable.length) return new Map();
+  // 遠い fixed は関係ないので外す(速さのため)
+  const bx0 = Math.min(...movable.map((n) => n.x)), by0 = Math.min(...movable.map((n) => n.y));
+  const bx1 = Math.max(...movable.map((n) => n.x + n.w)), by1 = Math.max(...movable.map((n) => n.y + n.h));
+  const reach = 500 + gap * 6;
+  const fixed: Box[] = fixedIn
+    .map(({ id, r }) => ({ id, ...r }))
+    .filter((n) => n.x + n.w > bx0 - reach && n.x < bx1 + reach && n.y + n.h > by0 - reach && n.y < by1 + reach);
+  const all = [...movable, ...fixed];
+  const mov = new Set(movable.map((n) => n.id));
+  const P = new Map<string, Box>(all.map((n) => [n.id, { ...n }]));
+  const seen = new Set<string>();
+  const E: [string, string][] = [];
+  for (const [a, b] of links) {
+    const k = a < b ? a + "|" + b : b + "|" + a;
+    if (a === b || !P.has(a) || !P.has(b) || seen.has(k)) continue;
+    seen.add(k);
+    E.push([a, b]);
+  }
+  const adj = new Map<string, string[]>(all.map((n) => [n.id, []]));
+  for (const [a, b] of E) (adj.get(a)!.push(b), adj.get(b)!.push(a));
+  const jit = (k: string) => 1 + jitter * (hash(k + ":" + seed) * 2 - 1);
+  const seg = (a: string, b: string): [P2, P2] => {
+    const A = P.get(a)!, B = P.get(b)!;
+    return [clip(A, B), clip(B, A)];
+  };
+  const c0 = movable.reduce((s, n) => ({ x: s.x + C(n).x / movable.length, y: s.y + C(n).y / movable.length }), { x: 0, y: 0 });
+  const span = Math.sqrt(movable.reduce((s, n) => s + (n.w + gap * 2) * (n.h + gap * 3), 0));
+  // 動く物が関わる線だけで力を見る(どちらの端も fixed の線は、よける相手としてだけ使う)
+  const movingEdge = (e: [string, string]) => mov.has(e[0]) || mov.has(e[1]);
+  for (let it = 0; it < iters; it++) {
+    const T = 1 - it / iters, step = 4 + 26 * T * T;
+    const F = new Map<string, P2>(movable.map((n) => [n.id, { x: 0, y: 0 }]));
+    const add = (id: string, x: number, y: number) => {
+      const f = F.get(id);
+      if (f) (f.x += x, f.y += y);
+    };
+    // 1. 反発(枠と枠の隙間で)
+    for (const m of movable) {
+      const A = P.get(m.id)!;
+      for (const o of all) {
+        if (o.id === m.id || (mov.has(o.id) && o.id < m.id)) continue; // 動く物どうしは 1 回だけ
+        const B = P.get(o.id)!;
+        const r = rectGap(A, B), ca = C(A), cb = C(B);
+        let ux = ca.x - cb.x, uy = (ca.y - cb.y) * VERT;
+        const L = Math.hypot(ux, uy) || 1;
+        ux /= L; uy /= L;
+        if (!ux && !uy) ux = hash(A.id + B.id) - 0.5;
+        const want = gap * jit(A.id < B.id ? A.id + "|" + B.id : B.id + "|" + A.id) * (1 + 0.8 * uy * uy);
+        const d = Math.max(r.d, -40);
+        if (d >= want * 2) continue; // 遠い物どうしは押し合わない(つながっていない物が飛んでいかないように)
+        const f = d < want ? (want - d) * 0.6 + 2 : (want * want) / (d * d + 1);
+        add(A.id, ux * f, uy * f);
+        add(B.id, -ux * f, -uy * f);
+      }
+    }
+    // 2. ばね(つながっている物を、隙間 1.6×gap くらいに)
+    for (const [a, b] of E) {
+      if (!mov.has(a) && !mov.has(b)) continue;
+      const A = P.get(a)!, B = P.get(b)!, r = rectGap(A, B), ca = C(A), cb = C(B);
+      const L = Math.hypot(cb.x - ca.x, cb.y - ca.y) || 1, ux = (cb.x - ca.x) / L, uy = (cb.y - ca.y) / L;
+      const want = gap * 1.6 * jit(a + ">" + b) * (1 + 0.6 * uy * uy);
+      const f = (r.d - want) * 0.12;
+      add(a, ux * f, uy * f);
+      add(b, -ux * f, -uy * f);
+    }
+    // 3. 1 つのノードから出る線の向きを散らす
+    for (const n of all) {
+      const nb = adj.get(n.id)!;
+      if (nb.length < 2 || !(mov.has(n.id) || nb.some((m) => mov.has(m)))) continue;
+      const c = C(P.get(n.id)!);
+      const list = nb.map((m) => ({ m, a: ang(c, C(P.get(m)!)) })).sort((p, q) => p.a - q.a);
+      const minA = Math.min(0.9, ((Math.PI * 2) / nb.length) * 0.7);
+      for (let i = 0; i < list.length; i++) {
+        const p = list[i], q = list[(i + 1) % list.length];
+        let d = q.a - p.a;
+        if (i === list.length - 1) d += Math.PI * 2;
+        if (d >= minA) continue;
+        const push = (minA - d) * 18;
+        for (const [o, s] of [[p, -1], [q, 1]] as const) {
+          const a = o.a + Math.PI / 2;
+          add(o.m, Math.cos(a) * push * s, Math.sin(a) * push * s);
+        }
+      }
+    }
+    // 4. 線が文字の上を通るなら、文字を線から離す
+    if (it % 2 === 0)
+      for (const e of E) {
+        const [a, b] = e;
+        const s = seg(a, b), moving = movingEdge(e);
+        for (const n of all) {
+          if (n.id === a || n.id === b || (!moving && !mov.has(n.id))) continue;
+          const N = P.get(n.id)!, c = C(N), h = ptSeg(c, s[0], s[1]);
+          const need = Math.hypot(N.w / 2, N.h / 2) * 0.75 + 10;
+          if (h.d >= need || h.t <= 0 || h.t >= 1) continue;
+          let ux = c.x - h.x, uy = c.y - h.y;
+          const L = Math.hypot(ux, uy);
+          if (L < 1e-3) {
+            ux = -(s[1].y - s[0].y); uy = s[1].x - s[0].x;
+            const M = Math.hypot(ux, uy) || 1;
+            ux /= M; uy /= M;
+          } else (ux /= L, uy /= L);
+          const f = (need - h.d) * THRU;
+          add(n.id, ux * f, uy * f);
+          add(a, -ux * f * 0.3, -uy * f * 0.3);
+          add(b, -ux * f * 0.3, -uy * f * 0.3);
+        }
+      }
+    // 5. 線と線: 同じ向きで近い・交わっているなら離す
+    if (it % 2 === 1)
+      for (let i = 0; i < E.length; i++)
+        for (let j = i + 1; j < E.length; j++) {
+          if (!movingEdge(E[i]) && !movingEdge(E[j])) continue;
+          const [a, b] = E[i], [c, d] = E[j];
+          if (a === c || a === d || b === c || b === d) continue;
+          const s = seg(a, b), t = seg(c, d), da = angDiff(ang(s[0], s[1]), ang(t[0], t[1]));
+          const ms = { x: (s[0].x + s[1].x) / 2, y: (s[0].y + s[1].y) / 2 }, mt = { x: (t[0].x + t[1].x) / 2, y: (t[0].y + t[1].y) / 2 };
+          const x = segInter(s[0], s[1], t[0], t[1]);
+          const near = Math.min(ptSeg(ms, t[0], t[1]).d, ptSeg(mt, s[0], s[1]).d);
+          if (!x && !(da < 0.5 && near < gap)) continue;
+          let ux = ms.x - mt.x, uy = ms.y - mt.y;
+          const L = Math.hypot(ux, uy) || 1;
+          ux /= L; uy /= L;
+          const f = (da < 0.5 ? (gap - Math.min(near, gap)) * 0.25 : 0) + (x ? CROSS : 0);
+          add(a, ux * f, uy * f); add(b, ux * f, uy * f);
+          add(c, -ux * f, -uy * f); add(d, -ux * f, -uy * f);
+        }
+    // 6. 全体が散りすぎないよう、最初の真ん中へ弱く寄せる
+    for (const n of movable) {
+      const c = C(P.get(n.id)!), dx = c0.x - c.x, dy = c0.y - c.y, L = Math.hypot(dx, dy);
+      if (L > span * 0.4) add(n.id, (dx / L) * (L - span * 0.4) * 0.05, (dy / L) * (L - span * 0.4) * 0.05);
+    }
+    for (const n of movable) {
+      const f = F.get(n.id)!, p = P.get(n.id)!, L = Math.hypot(f.x, f.y);
+      const k = L > step ? step / L : 1;
+      p.x += f.x * k;
+      p.y += f.y * k;
+    }
+  }
+  // 仕上げ: 線の上の文字を線の外へ出し、文字どうしの重なりをなくす
+  for (let it = 0; it < 80; it++) {
+    for (const [a, b] of E) {
+      const s = seg(a, b);
+      for (const n of movable) {
+        if (n.id === a || n.id === b) continue;
+        const N = P.get(n.id)!;
+        if (!hitsBox(s[0], s[1], N, 4)) continue;
+        const c = C(N), h = ptSeg(c, s[0], s[1]);
+        let ux = -(s[1].y - s[0].y), uy = s[1].x - s[0].x;
+        const M = Math.hypot(ux, uy) || 1;
+        ux /= M; uy /= M;
+        if ((c.x - h.x) * ux + (c.y - h.y) * uy < 0) (ux = -ux, uy = -uy);
+        const out = Math.abs(ux) * (N.w / 2) + Math.abs(uy) * (N.h / 2) + 6;
+        const off = (c.x - h.x) * ux + (c.y - h.y) * uy;
+        N.x += ux * (out - off);
+        N.y += uy * (out - off);
+      }
+    }
+    let moved = false;
+    for (const m of movable) {
+      for (const o of all) {
+        if (o.id === m.id || (mov.has(o.id) && o.id < m.id)) continue;
+        const A = P.get(m.id)!, B = P.get(o.id)!;
+        const r = rectGap(A, B), need = 12;
+        if (r.d >= need) continue;
+        moved = true;
+        const ca = C(A), cb = C(B), ax = r.ax ?? (r.gx > r.gy ? "x" : "y");
+        const push = (need - r.d) / 2 + 0.5;
+        const sa = mov.has(B.id) ? 1 : 2, sb = mov.has(B.id) ? 1 : 0;
+        if (ax === "x") {
+          const s = Math.sign(ca.x - cb.x) || 1;
+          A.x += s * push * sa; B.x -= s * push * sb;
+        } else {
+          const s = Math.sign(ca.y - cb.y) || 1;
+          A.y += s * push * sa; B.y -= s * push * sb;
+        }
+      }
+    }
+    if (!moved) break;
+  }
+  return new Map(movable.map((n) => [n.id, { x: Math.round(P.get(n.id)!.x), y: Math.round(P.get(n.id)!.y) }]));
+}
+
+/** 確かめ用: 線どうしが同じ向きで重なる数・交差の数・浅い交差の数・線が文字の上を通る数・文字の重なりの数 */
+export function tidyMetrics(items: TidyItem[], links: [string, string][]): { parallel: number; cross: number; shallow: number; through: number; overlap: number } {
+  const P = new Map<string, Box>(items.map(({ id, r }) => [id, { id, ...r }]));
+  const S = links.filter(([a, b]) => P.has(a) && P.has(b)).map(([a, b]) => ({ a, b, s: [clip(P.get(a)!, P.get(b)!), clip(P.get(b)!, P.get(a)!)] as [P2, P2] }));
+  let parallel = 0, cross = 0, shallow = 0, through = 0, overlap = 0;
+  for (let i = 0; i < S.length; i++)
+    for (let j = i + 1; j < S.length; j++) {
+      const A = S[i], B = S[j];
+      const share = A.a === B.a || A.a === B.b || A.b === B.a || A.b === B.b;
+      const da = angDiff(ang(A.s[0], A.s[1]), ang(B.s[0], B.s[1]));
+      if (da < 0.26 && [0.25, 0.5, 0.75].some((t) => ptSeg({ x: A.s[0].x + (A.s[1].x - A.s[0].x) * t, y: A.s[0].y + (A.s[1].y - A.s[0].y) * t }, B.s[0], B.s[1]).d < 8)) {
+        parallel++;
+        continue;
+      }
+      if (!share && segInter(A.s[0], A.s[1], B.s[0], B.s[1])) (cross++, da < 0.52 && shallow++);
+    }
+  const boxes = [...P.values()];
+  for (const e of S) for (const n of boxes) if (n.id !== e.a && n.id !== e.b && hitsBox(e.s[0], e.s[1], n, 2)) through++;
+  for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) if (rectGap(boxes[i], boxes[j]).d < 4) overlap++;
+  return { parallel, cross, shallow, through, overlap };
+}

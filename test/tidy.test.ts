@@ -1,0 +1,43 @@
+// 整理(2026-11-30 修正19): 散らかった並びを整えると、線と文字の重なりが減る
+import { describe, expect, it } from "vitest";
+import { tidyLayout, tidyMetrics, type TidyItem } from "../src/core/tidy";
+
+const hash = (s: string) => {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  return (h >>> 0) / 4294967296;
+};
+const messy = (n: number, seed: number): TidyItem[] =>
+  Array.from({ length: n }, (_, i) => ({ id: "n" + i, r: { x: 280 + hash("x" + i + seed) * 560, y: 120 + hash("y" + i + seed) * 330, w: 70 + hash("w" + i) * 110, h: 26 } }));
+const LINKS: [string, string][] = [["n0", "n1"], ["n0", "n2"], ["n0", "n3"], ["n3", "n4"], ["n0", "n5"], ["n6", "n7"], ["n6", "n8"], ["n6", "n9"], ["n7", "n10"], ["n11", "n12"], ["n11", "n13"], ["n11", "n14"], ["n0", "n6"], ["n2", "n11"]];
+const apply = (items: TidyItem[], m: Map<string, { x: number; y: number }>) => items.map((i) => ({ id: i.id, r: { ...i.r, ...(m.get(i.id) ?? {}) } }));
+
+describe("整理", () => {
+  it("重なりをなくし、線が文字の上を通る所と、平行に重なる線を減らす", () => {
+    let before = { parallel: 0, through: 0, overlap: 0, shallow: 0 }, after = { ...before };
+    for (let seed = 1; seed <= 8; seed++) {
+      const items = messy(17, seed);
+      const b = tidyMetrics(items, LINKS), a = tidyMetrics(apply(items, tidyLayout(items, [], LINKS, { seed })), LINKS);
+      for (const k of Object.keys(before) as (keyof typeof before)[]) (before[k] += b[k], after[k] += a[k]);
+    }
+    expect(after.overlap).toBe(0);
+    expect(after.through).toBeLessThan(before.through / 4);
+    expect(after.parallel).toBeLessThanOrEqual(Math.max(1, before.parallel / 3));
+    expect(after.shallow).toBeLessThanOrEqual(2);
+  });
+  it("動かさない物は動かさず、重ならないようよける", () => {
+    const items = messy(8, 3);
+    const wall: TidyItem = { id: "wall", r: { x: 500, y: 250, w: 160, h: 30 } };
+    const m = tidyLayout(items, [wall], LINKS, {});
+    expect(m.has("wall")).toBe(false);
+    const after = apply(items, m);
+    const sep = (a: TidyItem["r"], b: TidyItem["r"]) => a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
+    for (const it of after) expect(sep(it.r, wall.r)).toBe(true);
+  });
+  it("同じ並び・同じつまみなら、いつも同じ結果。seed を変えると別の並び", () => {
+    const items = messy(10, 5);
+    const a = tidyLayout(items, [], LINKS, { seed: 1 }), b = tidyLayout(items, [], LINKS, { seed: 1 }), c = tidyLayout(items, [], LINKS, { seed: 2 });
+    expect([...a]).toEqual([...b]);
+    expect([...a]).not.toEqual([...c]);
+  });
+});

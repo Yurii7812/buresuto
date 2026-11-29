@@ -290,6 +290,10 @@ export class Vault {
     this.emit();
   }
 
+  /** 元に戻すの段の数(整理のつまみで、直前の整理を置き換えてよいかを見る) */
+  undoDepth(): number {
+    return this.undoStack.length;
+  }
   canUndo(): boolean {
     return this.undoStack.length > 0;
   }

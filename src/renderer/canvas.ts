@@ -1,7 +1,8 @@
 // 無限キャンバス(SPEC 4.2)。1 つのグループの中身(所属 + 引用)とペンの線を描き、操作をデータの操作に翻訳する。
 import { freeOffset, gap, placeAround, segHitsRect, type Rect } from "../core/placement";
 import { flattenOutline, layoutOutline, layoutPastedOutline, parseOutlineGraph, type OutlineLink, type OutlineNode } from "../core/outline";
-import { alignItems, organizeItems, resolveOverlaps, spreadFrom, type ArrItem } from "../core/arrange";
+import { alignItems, resolveOverlaps, spreadFrom, type ArrItem } from "../core/arrange";
+import { tidyLayout, TIDY_DEFAULTS, type TidyItem, type TidyOptions } from "../core/tidy";
 import { fromJsonCanvas, toOutlineText } from "../core/share";
 import { readZipEntry } from "./unzip";
 import { CARD_H, CARD_W } from "../core/spreadLayout";
@@ -35,6 +36,25 @@ export interface PenState {
   tool: "pen" | "hl" | "eraser";
   color: number; // 0 = 文字と同じ色
   width: number;
+}
+
+type BacklinkCard = { key: string; el: HTMLElement; w: number; h: number; targets: string[] };
+// 整理のつまみ(2026-11-30 修正19)。この PC だけで覚える
+const TIDY_KEY = "buresuto.tidy";
+const tidyPrefs: TidyOptions = (() => {
+  try {
+    const o = JSON.parse(localStorage.getItem(TIDY_KEY) ?? "{}");
+    return { ...TIDY_DEFAULTS, ...(o && typeof o === "object" ? o : {}) };
+  } catch {
+    return { ...TIDY_DEFAULTS };
+  }
+})();
+function saveTidy(): void {
+  try {
+    localStorage.setItem(TIDY_KEY, JSON.stringify({ gap: tidyPrefs.gap, jitter: tidyPrefs.jitter, seed: tidyPrefs.seed }));
+  } catch {
+    /* 覚えられなくても動く */
+  }
 }
 
 export interface CanvasHost {
@@ -200,6 +220,12 @@ export class Canvas {
   private renderQueued = false;
   private readonly pointerEvents = new AbortController();
   private organizeButton: HTMLButtonElement;
+  private organizeBox: HTMLElement;
+  private tidyPanel: HTMLElement;
+  /** 直前の整理(つまみを動かしたとき、これを置き換える) */
+  private tidySession: { group: string; ids: string; depth: number } | null = null;
+  private tidyTimer = 0;
+  private backlinkCache: { sig: string; at: Map<string, Rect> } | null = null;
   private backlinkLayer: HTMLElement;
   private backlinksMode = false;
   private backlinkOffsets = new Map<string, Pt>();
@@ -216,13 +242,31 @@ export class Canvas {
     this.outerLayer = h("div", { class: "nodes outer-layer" });
     this.backlinkLayer = h("div", { class: "backlink-layer" });
     this.world.append(this.edgesSvg, this.strokesSvg, this.outerLayer, this.nodesLayer, this.backlinkLayer, this.draftLayer);
-    this.organizeButton = h("button", { class: "canvas-organize", type: "button", text: T.arrOrganize, title: T.arrOrganizeTip, hidden: true });
-    this.organizeButton.addEventListener("pointerdown", (e) => e.stopPropagation());
+    this.organizeButton = h("button", { class: "canvas-organize", type: "button", text: T.arrOrganize, title: T.arrOrganizeTip });
     this.organizeButton.addEventListener("click", () => {
       this.organizeSelection();
       this.el.focus({ preventScroll: true });
     });
-    this.el.append(this.world, this.organizeButton);
+    // 整理の横の設定ボタン。押したときだけつまみを出す(ふだんはしまう。2026-11-30 利用者)
+    const gear = h("button", { class: "canvas-organize tidy-gear", type: "button", text: "⚙", title: T.tidySettings, "aria-label": T.tidySettings, "aria-expanded": "false" });
+    this.tidyPanel = this.makeTidyPanel();
+    gear.addEventListener("click", () => {
+      this.tidyPanel.hidden = !this.tidyPanel.hidden;
+      gear.setAttribute("aria-expanded", String(!this.tidyPanel.hidden));
+    });
+    this.organizeBox = h("div", { class: "canvas-organize-box", hidden: true }, this.tidyPanel, h("div", { class: "tidy-row" }, this.organizeButton, gear));
+    this.organizeBox.addEventListener("pointerdown", (e) => e.stopPropagation());
+    this.organizeBox.addEventListener("dblclick", (e) => e.stopPropagation());
+    // つまみの上の矢印キーなどで、ボードの物が動かないように
+    this.organizeBox.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        this.tidyPanel.hidden = true;
+        gear.setAttribute("aria-expanded", "false");
+        this.el.focus({ preventScroll: true });
+      }
+      e.stopPropagation();
+    });
+    this.el.append(this.world, this.organizeBox);
     parent.append(this.el);
     this.bind();
   }
@@ -689,6 +733,44 @@ export class Canvas {
     this.renderEdges();
   }
 
+  /** バックリンクの札の置き場所。まず元の物の一番空いている向きに等しい角度で置き、あとは整理と同じやり方で隙間をそろえる(ボードの物は動かさない) */
+  private placeBacklinkCards(cards: BacklinkCard[], displayed: Map<string, Rect>, frames: Set<string>): Map<string, Rect> {
+    const board = [...displayed].filter(([id]) => !frames.has(id));
+    const sig = JSON.stringify([tidyPrefs.gap, tidyPrefs.jitter, tidyPrefs.seed, board.map(([id, r]) => [id, Math.round(r.x), Math.round(r.y), Math.round(r.w), Math.round(r.h)]), cards.map((c) => [c.key, c.w, c.h, c.targets])]);
+    if (this.backlinkCache?.sig === sig) return this.backlinkCache.at;
+    const cardId = (c: BacklinkCard) => "\u0000bl:" + c.key;
+    const byTarget = new Map<string, BacklinkCard[]>();
+    for (const c of cards) (byTarget.get(c.targets[0]) ?? byTarget.set(c.targets[0], []).get(c.targets[0])!).push(c);
+    const start: TidyItem[] = [];
+    for (const [tid, list] of byTarget) {
+      const t = displayed.get(tid)!, tx = t.x + t.w / 2, ty = t.y + t.h / 2;
+      const used = board.filter(([id, r]) => id !== tid && gap(r, t) < 300).map(([, r]) => Math.atan2(r.y + r.h / 2 - ty, r.x + r.w / 2 - tx));
+      let best = 0, bestScore = -1;
+      for (let k = 0; k < 36; k++) {
+        const a = (k / 36) * Math.PI * 2;
+        const score = used.length ? Math.min(...used.map((u) => Math.abs(Math.atan2(Math.sin(a - u), Math.cos(a - u))))) : Math.PI;
+        if (score > bestScore) (bestScore = score, (best = a));
+      }
+      list.forEach((c, i) => {
+        const a = best + (i - (list.length - 1) / 2) * ((Math.PI * 2) / Math.max(list.length, 3)) * 0.8;
+        const R = Math.max(t.w, t.h) / 2 + c.w / 2 + tidyPrefs.gap * 1.4;
+        start.push({ id: cardId(c), r: { x: tx + Math.cos(a) * R - c.w / 2, y: ty + Math.sin(a) * R * 0.75 - c.h / 2, w: c.w, h: c.h } });
+      });
+    }
+    const here = new Set(board.map(([id]) => id));
+    const links = [
+      ...[...here].flatMap((id) => (this.v.get(id)?.links ?? []).filter((l) => here.has(l.to)).map((l) => [id, l.to] as [string, string])),
+      ...cards.flatMap((c) => c.targets.map((t) => [cardId(c), t] as [string, string])),
+    ];
+    const moves = tidyLayout(start, board.map(([id, r]) => ({ id, r })), links, { ...tidyPrefs, iterations: 260 });
+    const at = new Map(cards.map((c) => {
+      const m = moves.get(cardId(c))!;
+      return [c.key, { x: m.x, y: m.y, w: c.w, h: c.h }] as const;
+    }));
+    this.backlinkCache = { sig, at };
+    return at;
+  }
+
   /** 表示中のノードへ参照元を直接つなぎ、表示位置だけを動かす。 */
   private renderNodeBacklinks(): void {
     this.backlinkLayer.replaceChildren();
@@ -734,74 +816,21 @@ export class Canvas {
     const lines = svg("g", { mask: `url(#${this.edgeMask})` });
     layer.append(lines);
     this.backlinkLayer.append(layer);
+    // 札はボードの物を押しのけない。整理と同じやり方で、元の物のまわりに散らす(2026-11-30 修正19)
     const displayed = new Map(this.rects);
     const frames = this.frameIds();
     const external = new Map<string, { rect: Rect; body: boolean }>();
     const linked: { target: string; source: Rect }[] = [];
-    const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w + 10 && b.x < a.x + a.w + 10
-      && a.y < b.y + b.h + 10 && b.y < a.y + a.h + 10;
-    const makeRoom = (card: Rect, anchor: string, target: Rect) => {
-      const dx = (card.x + card.w / 2) - (target.x + target.w / 2);
-      const dy = (card.y + card.h / 2) - (target.y + target.h / 2);
-      const axis = Math.abs(dx) / (target.w + card.w) >= Math.abs(dy) / (target.h + card.h) ? "x" : "y";
-      const direction = (axis === "x" ? dx : dy) >= 0 ? 1 : -1;
-      const extent = axis === "x" ? "w" : "h";
-      const start = (r: Rect) => direction === 1 ? r[axis] : -r[axis] - r[extent];
-      const fixed = [...external.values()].map(({ rect }) => rect).concat(card, target);
-      const moving: { old: Rect; next: Rect }[] = [];
-      const nearby = [...displayed].filter(([id, r]) => id !== anchor && !frames.has(id) && start(r) + r[extent] >= start(card) - 10);
-      nearby.sort((a, b) => start(a[1]) - start(b[1]));
-      for (const [id, old] of nearby) {
-        if (!overlaps(old, card) && !moving.some((m) => overlaps(old, m.next) && !overlaps(old, m.old))) continue;
-        const blockers = fixed.concat(moving.map((m) => m.next));
-        let next = { ...old };
-        for (;;) {
-          const from = start(next);
-          const end = blockers.reduce((x, r) => overlaps(next, r) ? Math.max(x, start(r) + r[extent] + 10) : x, from);
-          if (end === from) break;
-          next = { ...next, [axis]: next[axis] + direction * (end - from) };
-        }
-        moving.push({ old, next });
-        displayed.set(id, next);
-      }
-    };
-    const pickSpot = (target: Rect, size: { w: number; h: number }, key: string): Rect => {
-      const hash = [...key].reduce((a, c) => Math.imul(a ^ c.charCodeAt(0), 16777619), 2166136261) >>> 0;
-      const phase = hash / 0x100000000 * Math.PI * 2;
-      const variation = (hash >>> 12) % 24;
-      const kept = [...external.values()].map(({ rect }) => rect);
-      const { x: vx, y: vy, z } = this.view;
-      const bounds = { x: (12 - vx) / z, y: (12 - vy) / z, w: (this.el.clientWidth - 24) / z, h: (this.el.clientHeight - 24) / z };
-      const offscreen = (r: Rect) => Math.max(0, bounds.x - r.x) + Math.max(0, bounds.y - r.y)
-        + Math.max(0, r.x + r.w - bounds.x - bounds.w) + Math.max(0, r.y + r.h - bounds.y - bounds.h);
-      let fallback: Rect | undefined;
-      for (let ring = 0; ring < 8; ring++) {
-        const padding = 32 + variation + ring * 42;
-        const xRadius = (target.w + size.w) / 2 + padding;
-        const yRadius = (target.h + size.h) / 2 + padding * 0.8;
-        for (let k = 0; k < 18; k++) {
-          const angle = phase + k * 2.39996323 + ring * 0.19;
-          const dx = Math.cos(angle), dy = Math.sin(angle);
-          const step = Math.min(xRadius / Math.max(0.001, Math.abs(dx)), yRadius / Math.max(0.001, Math.abs(dy)));
-          const r = { ...size, x: Math.round(target.x + (target.w - size.w) / 2 + dx * step), y: Math.round(target.y + (target.h - size.h) / 2 + dy * step) };
-          if (kept.some((rect) => overlaps(r, rect))) continue;
-          if (offscreen(r) === 0) return r;
-          if (!fallback || offscreen(r) < offscreen(fallback)) fallback = r;
-        }
-      }
-      if (fallback) return fallback;
-      // 画面近くに置き切れない場合も、すでに置いたカードと重ねない。
-      return { ...size, x: target.x + target.w + 40, y: kept.reduce((y, r) => Math.max(y, r.y + r.h + 16), target.y) };
-    };
+    const cards: BacklinkCard[] = [];
+    const byKey = new Map<string, BacklinkCard>();
     for (const [id, sources] of allByTarget) {
-      const target = displayed.get(id)!;
       for (const [key, source] of sources) {
         const n = this.v.get(source.id);
         if (!n) continue;
-        const previous = external.get(key);
+        const previous = byKey.get(key);
         if (previous) {
-          previous.body ||= source.body;
-          linked.push({ target: id, source: previous.rect });
+          previous.targets.push(id);
+          external.get(key)!.body ||= source.body;
           continue;
         }
         const groupName = source.group === ROOT_ID ? T.home : this.v.get(source.group)?.title || T.untitledGroup;
@@ -815,22 +844,20 @@ export class Canvas {
           this.host.goToBacklink?.(source.group, source.id, external.get(key)?.body ?? source.body);
         });
         this.backlinkLayer.append(card);
-        const r = pickSpot(target, { w: card.offsetWidth, h: card.offsetHeight }, key);
-        makeRoom(r, id, target);
-        this.backlinkCards.push(r);
-        card.style.left = r.x + "px";
-        card.style.top = r.y + "px";
-        external.set(key, { rect: r, body: source.body });
-        linked.push({ target: id, source: r });
+        const c: BacklinkCard = { key, el: card, w: card.offsetWidth, h: card.offsetHeight, targets: [id] };
+        cards.push(c);
+        byKey.set(key, c);
+        external.set(key, { rect: { x: 0, y: 0, w: c.w, h: c.h }, body: source.body });
       }
     }
-    for (const [id, r] of displayed) {
-      const original = this.rects.get(id)!;
-      const dx = r.x - original.x, dy = r.y - original.y;
-      if (dx || dy) {
-        this.backlinkOffsets.set(id, { x: dx, y: dy });
-        this.els.get(id)?.style.setProperty("translate", `${dx}px ${dy}px`);
-      }
+    const placed = this.placeBacklinkCards(cards, displayed, frames);
+    for (const c of cards) {
+      const r = placed.get(c.key)!;
+      c.el.style.left = r.x + "px";
+      c.el.style.top = r.y + "px";
+      external.get(c.key)!.rect = r;
+      this.backlinkCards.push(r);
+      for (const t of c.targets) linked.push({ target: t, source: r });
     }
     for (const item of linked) {
       const target = displayed.get(item.target)!;
@@ -2547,15 +2574,69 @@ export class Canvas {
       }
     });
   }
-  private organizeSelection(): void {
+  private makeTidyPanel(): HTMLElement {
+    const slider = (label: string, min: number, max: number, get: () => number, set: (v: number) => void, fmt: (v: number) => string) => {
+      const out = h("output", { text: fmt(get()) });
+      const input = h("input", { type: "range", min: String(min), max: String(max), value: String(get()), "aria-label": label }) as HTMLInputElement;
+      input.addEventListener("input", () => {
+        set(+input.value);
+        out.textContent = fmt(+input.value);
+        this.tidyChanged();
+      });
+      return h("label", { class: "tidy-slider" }, h("span", { text: label }), input, out);
+    };
+    const shuffle = h("button", { type: "button", class: "tidy-shuffle", text: T.tidyShuffle });
+    shuffle.addEventListener("click", () => {
+      tidyPrefs.seed = (tidyPrefs.seed % 9999) + 1;
+      this.tidyChanged(true);
+    });
+    return h(
+      "div",
+      { class: "tidy-panel", hidden: true, role: "group", "aria-label": T.tidySettings },
+      slider(T.tidyGap, 12, 90, () => tidyPrefs.gap, (v) => (tidyPrefs.gap = v), (v) => `${v}px`),
+      slider(T.tidyJitter, 0, 70, () => Math.round(tidyPrefs.jitter * 100), (v) => (tidyPrefs.jitter = v / 100), (v) => `${v}%`),
+      shuffle,
+      h("small", { class: "tidy-hint", text: T.tidyHint }),
+    );
+  }
+  /** つまみが動いた: 覚えて、選んでいる物を並べ直す(直前の整理は置き換える) */
+  private tidyChanged(now = false): void {
+    saveTidy();
+    this.backlinkCache = null;
+    clearTimeout(this.tidyTimer);
+    const run = () => {
+      if (this.backlinksMode) (this.renderNodeBacklinks(), this.renderEdges());
+      if (this.selection.size >= 2) this.organizeSelection(true);
+    };
+    if (now) run();
+    else this.tidyTimer = window.setTimeout(run, 120);
+  }
+  /** 整理(2026-11-30 修正19): 選んだ物の隙間をそろえる。選んでいない物は動かさず、よける。again = 直前の整理を置き換える */
+  private organizeSelection(again = false): void {
     if (this.readOnly || this.draft || this.pen.on) return;
+    const ids = [...this.selection].sort().join(" ");
+    const s = this.tidySession;
+    if (again && s && s.group === this.group && s.ids === ids && this.v.undoDepth() === s.depth && this.v.canUndo()) {
+      this.v.undo();
+      this.renderNow();
+    }
+    this.tidySession = null;
     const picked = this.arrItems(this.selection);
     if (picked.length < 2) return;
-    const obstacles = this.obstacles(this.selection);
-    const links = picked.flatMap(({ id }) => (this.v.get(id)?.links ?? []).map((l) => ({ from: id, to: l.to })));
-    const moves = organizeItems(picked, obstacles, links);
-    if (!moves.size) return void toast(T.arrOrganizeNothing);
+    const fixed: TidyItem[] = [
+      ...this.arrItems().filter((i) => !this.selection.has(i.id)),
+      ...this.v.strokesOf(this.group).map((st, k) => ({ id: "\u0000stroke" + k, r: strokeBox(st) })),
+    ];
+    const here = new Set(this.rects.keys());
+    const links = [...here].flatMap((id) => (this.v.get(id)?.links ?? []).filter((l) => here.has(l.to)).map((l) => [id, l.to] as [string, string]));
+    const moves = tidyLayout(picked, fixed, links, tidyPrefs);
+    for (const p of picked) {
+      const m = moves.get(p.id);
+      if (m && m.x === Math.round(p.r.x) && m.y === Math.round(p.r.y)) moves.delete(p.id);
+    }
+    if (!moves.size) return void (again || toast(T.arrOrganizeNothing));
     this.v.tx(() => this.applyMoves(moves));
+    this.tidySession = { group: this.group, ids, depth: this.v.undoDepth() };
   }
 
   alignSelection(axis: "v" | "h"): void {
@@ -3369,7 +3450,7 @@ export class Canvas {
 
   private updateSelBar(): void {
     const canOrganize = this.selection.size >= 2 && this.arrItems(this.selection).length >= 2;
-    this.organizeButton.hidden = this.readOnly || this.pen.on || !!this.draft || !canOrganize;
+    this.organizeBox.hidden = this.readOnly || this.pen.on || !!this.draft || !canOrganize;
   }
 
   /** 文字を書き直す(添付の文字も、名前を書き直せる) */

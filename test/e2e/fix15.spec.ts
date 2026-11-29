@@ -220,7 +220,10 @@ test("修正15: ボードのバックリンク: ほかのボードのノート�
   const neighbor = page.locator(`.node[data-id="${blocker}"]`);
   await button.click();
   await expect(source.locator("strong")).toHaveText("参照");
-  await expect.poll(() => neighbor.evaluate((e) => (e as HTMLElement).style.translate)).not.toBe("");
+  // 札はボードの物を押しのけず、よけて置く(2026-11-30 修正19)
+  await expect.poll(() => neighbor.evaluate((e) => (e as HTMLElement).style.translate)).toBe("");
+  const [cardBox, nearBox] = [await source.boundingBox(), await neighbor.boundingBox()];
+  expect(cardBox && nearBox && (cardBox.x + cardBox.width <= nearBox.x || nearBox.x + nearBox.width <= cardBox.x || cardBox.y + cardBox.height <= nearBox.y || nearBox.y + nearBox.height <= cardBox.y)).toBe(true);
   expect(await page.evaluate((id) => {
     const { vault, canvas } = (window as any).__app;
     const p = vault.itemPos(canvas.group, id);
@@ -470,18 +473,59 @@ test("配置: 整理で選択範囲の重なりと大きすぎる空白を解消
     return Object.fromEntries(Object.entries(ids).map(([key, id]) => [key, canvas.rectOf(id)]));
   }, ids);
   const before = await geometry();
+  await expect(page.locator(".tidy-panel")).toBeHidden(); // つまみはふだんしまう
   await page.getByRole("button", { name: "整理", exact: true }).click();
   const after = await geometry();
   const separate = (a: typeof after.parent, b: typeof after.parent) =>
     a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
-  expect(separate(after.parent, after.overlap)).toBe(true);
-  expect(after.distant.x).toBeLessThan(before.distant.x - 200);
-  expect(after.spaced).toEqual(before.spaced);
-  expect(after.outside).toEqual(before.outside);
-  await page.getByRole("button", { name: "整理", exact: true }).click();
-  expect(await geometry()).toEqual(after);
+  const picked = [after.parent, after.overlap, after.spaced, after.distant];
+  for (let i = 0; i < picked.length; i++) for (let j = i + 1; j < picked.length; j++) expect(separate(picked[i], picked[j])).toBe(true);
+  for (const r of picked) expect(separate(r, after.outside)).toBe(true);
+  const dist = (a: typeof after.parent, b: typeof after.parent) => Math.hypot(a.x - b.x, a.y - b.y);
+  expect(dist(after.distant, after.parent)).toBeLessThan(dist(before.distant, before.parent) - 200);
+  expect(after.outside).toEqual(before.outside); // 選んでいない物は動かさない
   await page.keyboard.press("Control+z");
   await expect.poll(geometry).toEqual(before);
+});
+
+test("修正19: 整理の横の設定でつまみを出し、動かすとすぐ並び直る(Ctrl+Z 1 回で整理の前へ)", async () => {
+  const ids = await page.evaluate(() => {
+    const { canvas, vault } = (window as any).__app;
+    const out: string[] = [];
+    for (let i = 0; i < 6; i++) out.push(vault.create({ type: "text", title: "文" + i, group: canvas.group, x: 300 + (i % 3) * 20, y: 300 + Math.floor(i / 3) * 10 }).id);
+    vault.addLink(out[0], out[1]);
+    vault.addLink(out[0], out[2]);
+    canvas.renderNow();
+    canvas.setSelection(out);
+    canvas.el.focus();
+    return out;
+  });
+  const geometry = () => page.evaluate((ids) => {
+    const { canvas } = (window as any).__app;
+    return ids.map((id: string) => canvas.rectOf(id));
+  }, ids);
+  const before = await geometry();
+  const panel = page.locator(".tidy-panel");
+  await expect(panel).toBeHidden();
+  await page.getByRole("button", { name: "整理の設定" }).click();
+  await expect(panel).toBeVisible();
+  await page.getByRole("button", { name: "整理", exact: true }).click();
+  const first = await geometry();
+  expect(first).not.toEqual(before);
+  // 隙間を広げると、並び直して全体が広がる
+  await panel.getByLabel("隙間").fill("80");
+  const spread = (rs: { x: number; y: number; w: number; h: number }[]) => Math.max(...rs.map((r) => r.x + r.w)) - Math.min(...rs.map((r) => r.x)) + Math.max(...rs.map((r) => r.y + r.h)) - Math.min(...rs.map((r) => r.y));
+  await expect.poll(async () => spread(await geometry())).toBeGreaterThan(spread(first) + 40);
+  await shot("tidy-panel");
+  // 別の並び
+  const wide = await geometry();
+  await panel.getByRole("button", { name: "別の並び" }).click();
+  await expect.poll(geometry).not.toEqual(wide);
+  // 何度動かしても、Ctrl+Z 1 回で整理の前へ
+  await page.evaluate(() => (window as any).__app.canvas.el.focus());
+  await page.keyboard.press("Control+z");
+  await expect.poll(geometry).toEqual(before);
+  await panel.getByLabel("隙間").fill("34");
 });
 
 test("修正18: Backspace は選択を削除せず履歴へ戻り、Delete は削除する", async () => {
