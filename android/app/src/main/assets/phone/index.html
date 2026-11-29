@@ -241,7 +241,7 @@ main{flex:1;min-height:0;display:flex;flex-direction:column;position:relative}
     <div class="seg"><button class="chip on" data-tf="open">まだ</button><button class="chip" data-tf="done">済み</button><span class="grow"></span></div>
     <div id="task-hint"></div>
     <div class="list" id="task-list"></div>
-    <div class="taskopts"><label>📅 <input type="date" id="task-due" aria-label="期限の日"></label><select id="task-rep" aria-label="繰り返し"><option value="">繰り返さない</option><option value="daily">毎日</option><option value="weekly">毎週</option><option value="monthly">毎月</option></select></div>
+    <div class="taskopts"><label>📅 <input type="date" id="task-due" aria-label="期限の日"></label></div>
     <div class="compose"><textarea id="task-in" rows="1" placeholder="やること"></textarea><button class="send" id="task-send" aria-label="追加">⬆️</button></div>
   </section>
   <section class="pane" id="p-rec">
@@ -442,7 +442,7 @@ function draw() {
 }
 
 // ==== タスク(2026-11-28 BURESUTO) ====
-// 受信箱に task-*.json(作る)と taskdone-*.json(済み。繰り返しは、その回の期限)を書く。PC で済んだ物は、PC が tasks_done.json で返す(id だけ)
+// 受信箱に task-*.json(作る)と taskdone-*.json(済み。旧版で記録した繰り返しの履歴だけ、その回の期限を持つ)を書く。PC で済んだ物は、PC が tasks_done.json で返す(id だけ)
 let taskFilter = 'open';
 const addMonth = d => { const t = new Date(d + 'T12:00:00'); t.setMonth(t.getMonth() + 1); return `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`; };
 const nextDue = (due, rep) => rep === 'daily' ? shiftDay(due, 1) : rep === 'weekly' ? shiftDay(due, 7) : rep === 'monthly' ? addMonth(due) : due;
@@ -452,30 +452,28 @@ function taskModel() {
   const by = new Map(list.map(t => [t.id, t]));
   for (const i of items.filter(i => i.d.type === 'taskdone').sort((a, b) => (a.d.at || '').localeCompare(b.d.at || ''))) {
     const t = by.get(i.d.id); if (!t) continue; t.doneNames.push(i.name);
-    if (t.repeat && t.due) t.due = nextDue(i.d.due || t.due, t.repeat); else t.done = true;
+    if (t.repeat && i.d.due) t.due = nextDue(i.d.due, t.repeat); else t.done = true;
   }
-  for (const id of pcDone) { const t = by.get(id); if (t && !t.repeat) t.done = true; }
+  for (const id of pcDone) { const t = by.get(id); if (t) t.done = true; }
   return list;
 }
 function taskMeta(t) {
   const late = !t.done && t.due && t.due < today();
-  const rep = { daily: '毎日', weekly: '毎週', monthly: '毎月' }[t.repeat] || '';
-  const bits = [t.due ? `📅 ${t.due}` : '', rep ? `🔁 ${rep}` : ''].filter(Boolean).join('　');
-  return bits ? `<span class="meta${late ? ' late' : ''}">${esc(bits)}${late ? '　期限を過ぎています' : ''}</span>` : '';
+  return t.due ? `<span class="meta${late ? ' late' : ''}">📅 ${esc(t.due)}${late ? '　期限を過ぎています' : ''}</span>` : '';
 }
 function drawTask() {
   const all = taskModel(), list = all.filter(t => (taskFilter === 'done') === t.done).sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') || (a.at || '').localeCompare(b.at || ''));
   $$('[data-tf]').forEach(b => b.classList.toggle('on', b.dataset.tf === taskFilter));
   $('#task-list').innerHTML = list.length ? list.map(t => `<div class="task${t.done ? ' done' : ''}" data-id="${esc(t.id)}"><input type="checkbox"${t.done ? ' checked disabled' : ''} aria-label="済み"><div class="t">${esc(t.text)}${taskMeta(t)}</div><span class="st ${imported.has(t.name) ? 'sent' : ''}">${imported.has(t.name) ? '✔ PC' : '未送信'}</span></div>`).join('')
-    : `<div class="none">${taskFilter === 'done' ? '済んだタスクはまだありません' : 'やることを下の欄に書いてください。<br>期限の日付と繰り返しは、その上で選べます。<br>長押しで消せます。'}</div>`;
+    : `<div class="none">${taskFilter === 'done' ? '済んだタスクはまだありません' : 'やることを下の欄に書いてください。<br>期限の日付は、その上で選べます。<br>長押しで消せます。'}</div>`;
   $('#task-hint').innerHTML = hintFor(all.filter(t => t.done).flatMap(t => [t.name, ...t.doneNames]), 'task');
 }
 $$('[data-tf]').forEach(b => b.onclick = () => { taskFilter = b.dataset.tf; drawTask(); });
 function sendTask() {
   const el = $('#task-in'), text = el.value.trim(); if (!text) return;
-  const due = $('#task-due').value || '', repeat = $('#task-rep').value || '';
-  save('task-' + rid() + '.json', { type: 'task', id: rid(), at: nowAt(), text, due, repeat: due ? repeat : '' });
-  el.value = ''; el.style.height = ''; $('#task-rep').value = ''; $('#task-due').value = ''; load(); drawTask(); el.focus();
+  const due = $('#task-due').value || '';
+  save('task-' + rid() + '.json', { type: 'task', id: rid(), at: nowAt(), text, due });
+  el.value = ''; el.style.height = ''; $('#task-due').value = ''; load(); drawTask(); el.focus();
 }
 $('#task-send').onclick = sendTask;
 $('#task-in').addEventListener('input', () => { const el = $('#task-in'); el.style.height = 'auto'; el.style.height = Math.min(el.scrollHeight, 160) + 'px'; });
@@ -483,8 +481,8 @@ $('#task-in').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shi
 $('#task-list').addEventListener('change', e => {
   const row = e.target.closest('.task'); if (!row || !e.target.checked) return;
   const t = taskModel().find(x => x.id === row.dataset.id); if (!t) return;
-  save('taskdone-' + rid() + '.json', { type: 'taskdone', id: t.id, due: t.due || '', at: nowAt() });
-  toast(t.repeat ? `✅ 次は ${nextDue(t.due, t.repeat)}` : '✅ 済み'); load(); drawTask();
+  save('taskdone-' + rid() + '.json', { type: 'taskdone', id: t.id, at: nowAt() });
+  toast('✅ 済み'); load(); drawTask();
 });
 let taskHold = null;
 $('#task-list').addEventListener('pointerdown', e => {

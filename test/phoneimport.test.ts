@@ -66,7 +66,7 @@ describe("スマホの取り込み(2026-11-28)", () => {
     await importPhone([f("note-1.json", { type: "note", created: "1", updated: "2", body: "# 親のノート(直した)" })], st, h.host);
     expect(h.nodes.get(id("親のノート(直した)"))).toBeTruthy();
   });
-  it("タスク: チェックリストに足す・済みにする・繰り返しは期限を進める。PC で済んだ物の id", async () => {
+  it("タスク: チェックリストに足す・済みにする・旧版の繰り返し履歴は日付を引き継ぐ。PC で済んだ物の id", async () => {
     const h = fakeHost(), st = emptyPhoneState();
     await importPhone(
       [
@@ -78,13 +78,15 @@ describe("スマホの取り込み(2026-11-28)", () => {
       h.host,
     );
     const body = h.nodes.get(st.taskNote!)!.body;
-    expect(body).toBe("- [ ] 牛乳を買う 📅2026-11-30\n- [ ] ゴミ出し 📅2026-12-08 🔁毎週\n");
-    // PC で牛乳を済みに → スマホへ返す id
-    const pcBody = body.replace("- [ ] 牛乳", "- [x] 牛乳");
-    expect(doneTaskIds(pcBody, st)).toEqual(["a"]);
-    // スマホで済み
-    await importPhone([f("taskdone-9.json", { type: "taskdone", id: "a", due: "2026-11-30" })], st, h.host);
-    expect(h.nodes.get(st.taskNote!)!.body).toContain("- [x] 牛乳を買う");
+    expect(body).toBe("- [ ] 牛乳を買う 📅2026-11-30\n- [ ] ゴミ出し 📅2026-12-08\n");
+    // PC でゴミ出しを済みに → スマホへ返す id
+    const pcBody = body.replace("- [ ] ゴミ出し", "- [x] ゴミ出し");
+    expect(doneTaskIds(pcBody, st)).toEqual(["b"]);
+    // 旧版で取り込み済みだった行も、新版の完了で日付を保ったまま済みになる。
+    st.tasks.b.text += " 🔁毎週";
+    h.host.setBody(st.taskNote!, body.replace("ゴミ出し 📅2026-12-08", st.tasks.b.text));
+    await importPhone([f("taskdone-9.json", { type: "taskdone", id: "b" })], st, h.host);
+    expect(h.nodes.get(st.taskNote!)!.body).toBe("- [ ] 牛乳を買う 📅2026-11-30\n- [x] ゴミ出し 📅2026-12-08\n");
   });
   it("写真はその日のグループへ、紙のカードは紙PKM へ、種類は種類へ", async () => {
     const h = fakeHost(), st = emptyPhoneState();

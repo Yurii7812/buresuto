@@ -1,7 +1,7 @@
 // スマホ(BURESUTO のスマホ用アプリ)の受信箱を、BURESUTO に取り込む(2026-11-28 利用者。質問票 br-1128c)。
 // - メモ帳(memo)・日記と時系列記録(diary) → その日のグループの記録ノート(種類ごとに 1 枚)の本文に、時刻つきで足す
 // - ノート(note。子・横つき) → ホームにノートとして置き、子は親から、横は親の親から線を引く
-// - タスク(task / taskdone) → ホームのチェックリスト「スマホのタスク」に足す・済みにする(繰り返しは期限を進める)
+// - タスク(task / taskdone) → ホームのチェックリスト「スマホのタスク」に足す・済みにする
 // - 写真(file) → その日のグループに添付
 // - 紙のカード(paper) → 紙PKM の取り込みへ(画像から ID を読む)
 // - 種類(kinds) → 時系列記録の種類に足す
@@ -16,7 +16,7 @@ export interface PhoneState {
   /** スマホのノートの名前 → BURESUTO のノート ID */
   notes: Record<string, string>;
   /** スマホのタスクの id → チェックリストの 1 行(今の文) */
-  tasks: Record<string, { text: string; repeat: string }>;
+  tasks: Record<string, { text: string; repeat?: string }>;
   /** チェックリスト「スマホのタスク」のノート ID */
   taskNote?: string;
 }
@@ -46,8 +46,8 @@ const timeOf = (at: unknown) => String(at ?? "").slice(11, 16);
 const isDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
 const firstLine = (t: string) => (t.split("\n").find((x) => x.trim()) ?? "").replace(/^#+\s*/, "").trim().slice(0, 60);
 const REP: Record<string, string> = { daily: "毎日", weekly: "毎週", monthly: "毎月" };
-const taskLabel = (t: { text: string; due?: string; repeat?: string }) =>
-  [t.text.replace(/\s+/g, " ").trim(), t.due ? `📅${t.due}` : "", t.repeat && REP[t.repeat] ? `🔁${REP[t.repeat]}` : ""].filter(Boolean).join(" ");
+const taskLabel = (t: { text: string; due?: string }) =>
+  [t.text.replace(/\s+/g, " ").trim(), t.due ? `📅${t.due}` : ""].filter(Boolean).join(" ");
 const addMonth = (d: string) => {
   const t = new Date(d + "T12:00:00");
   t.setMonth(t.getMonth() + 1);
@@ -72,11 +72,11 @@ export function setTaskLine(body: string, label: string, o: { done?: boolean; ne
   }
   return lines.filter((l) => l.trim()).join("\n") + "\n";
 }
-/** PC で済みにしたタスク(繰り返しでないもの)の、スマホの id */
+/** PC で済みにしたタスクの、スマホの id */
 export function doneTaskIds(body: string, st: PhoneState): string[] {
   const done = new Set(body.split("\n").filter((l) => /^\s*[-*+] \[[xX]\] /.test(l)).map((l) => l.replace(/^\s*[-*+] \[[xX]\] /, "")));
   return Object.entries(st.tasks)
-    .filter(([, t]) => !t.repeat && done.has(t.text))
+    .filter(([, t]) => done.has(t.text))
     .map(([id]) => id);
 }
 
@@ -131,6 +131,27 @@ export async function importPhone(files: PhoneFile[], st: PhoneState, host: Phon
     res.names.push(f.name);
     count("note");
   }
+  // 旧版で取り込んだ行は、チェック状態と日付を保ったまま繰り返し表示だけ外す。
+  if (st.taskNote && host.exists(st.taskNote)) {
+    const body = host.getBody(st.taskNote);
+    const labels = new Map<string, string>();
+    for (const task of Object.values(st.tasks)) {
+      const repeat = task.repeat && REP[task.repeat];
+      const suffix = repeat && ` 🔁${repeat}`;
+      if (suffix && task.text.endsWith(suffix)) {
+        const label = task.text.slice(0, -suffix.length);
+        labels.set(task.text, label);
+        task.text = label;
+      }
+    }
+    if (labels.size) {
+      const updated = body.replace(/^([ \t]*[-*+] \[[ xX]\] )([^\r\n]+)$/gm, (line, mark: string, label: string) => {
+        const replacement = labels.get(label);
+        return replacement === undefined ? line : mark + replacement;
+      });
+      if (updated !== body) host.setBody(st.taskNote, updated);
+    }
+  }
   // ---- そのほか
   for (const { f, d } of others) {
     if (st.seen[f.name] !== undefined) {
@@ -155,24 +176,29 @@ export async function importPhone(files: PhoneFile[], st: PhoneState, host: Phon
       }
     } else if (t === "task") {
       const id = String(d.id ?? f.name);
-      const label = taskLabel({ text: String(d.text ?? ""), due: String(d.due ?? ""), repeat: String(d.repeat ?? "") });
+      const label = taskLabel({ text: String(d.text ?? ""), due: String(d.due ?? "") });
       st.taskNote = host.taskNote(st.taskNote);
       host.setBody(st.taskNote, setTaskLine(host.getBody(st.taskNote), label, { done: false }));
-      st.tasks[id] = { text: label, repeat: String(d.repeat ?? "") };
+      const repeat = String(d.repeat ?? "");
+      st.tasks[id] = repeat ? { text: label, repeat } : { text: label };
       count("task");
     } else if (t === "taskdone") {
       const id = String(d.id ?? "");
       const task = st.tasks[id];
       if (!task || !st.taskNote) done = false; // タスクがまだ来ていない(次の取り込みで)
       else {
-        const src = others.find((x) => x.d.type === "task" && String(x.d.id) === id)?.d;
-        if (task.repeat && d.due) {
+        // 期限つきの完了は旧版の履歴。新版の完了には期限が付かない。
+        if (task.repeat && isDate(String(d.due ?? ""))) {
+          const src = others.find((x) => x.d.type === "task" && String(x.d.id) === id)?.d;
           const due = nextDue(String(d.due), task.repeat);
-          const text = String(src?.text ?? task.text.replace(/ 📅\S+| 🔁\S+/g, ""));
-          const label = taskLabel({ text, due, repeat: task.repeat });
+          const text = String(src?.text ?? task.text.replace(/ 📅\d{4}-\d{2}-\d{2}$/, ""));
+          const label = taskLabel({ text, due });
           host.setBody(st.taskNote, setTaskLine(host.getBody(st.taskNote), task.text, { done: false, newLabel: label }));
           task.text = label;
-        } else host.setBody(st.taskNote, setTaskLine(host.getBody(st.taskNote), task.text, { done: true }));
+        } else {
+          host.setBody(st.taskNote, setTaskLine(host.getBody(st.taskNote), task.text, { done: true }));
+          delete task.repeat;
+        }
         count("taskdone");
       }
     } else if (t === "file") {
