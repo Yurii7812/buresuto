@@ -162,12 +162,20 @@ export function arrangeInOrder(items: ArrItem[], order: string[], shape: SortSha
   if (list.length < 2) return moves;
   const x0 = Math.min(...list.map((i) => i.r.x)), y0 = Math.min(...list.map((i) => i.r.y));
   if (shape === "grid") {
-    const cw = Math.max(...list.map((i) => i.r.w)), ch = Math.max(...list.map((i) => i.r.h));
+    // 行の高さはそろえる。列の幅は、その列でいちばん広い物に合わせる(1 つだけ長い名前があっても、ほかの列は広がらない)
+    const ch = Math.max(...list.map((i) => i.r.h));
+    const ws = list.map((i) => i.r.w).sort((a, b) => a - b);
+    const cw = ws[Math.floor(ws.length / 2)]; // 列の数は、ふつうの幅(真ん中の値)で決める
     // 全体がだいたい四角になる列の数。ただし 1 列は 10 個まで・4 個以上なら 2 列以上(縦に長くなりすぎない)
     const square = Math.round(Math.sqrt((list.length * (ch + gapY)) / (cw + gapX)));
     const cols = Math.max(1, Math.min(list.length, Math.max(square, Math.ceil(list.length / 10), list.length >= 4 ? 2 : 1)));
     const rows = Math.ceil(list.length / cols);
-    list.forEach((i, k) => moves.set(i.id, { x: Math.round(x0 + Math.floor(k / rows) * (cw + gapX)), y: Math.round(y0 + (k % rows) * (ch + gapY)) }));
+    let x = x0;
+    for (let c = 0; c * rows < list.length; c++) {
+      const col = list.slice(c * rows, (c + 1) * rows);
+      col.forEach((i, r) => moves.set(i.id, { x: Math.round(x), y: Math.round(y0 + r * (ch + gapY)) }));
+      x += Math.max(...col.map((i) => i.r.w)) + gapX;
+    }
     return moves;
   }
   let x = x0, y = y0;

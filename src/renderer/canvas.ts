@@ -787,7 +787,7 @@ export class Canvas {
       ...[...here].flatMap((id) => (this.v.get(id)?.links ?? []).filter((l) => here.has(l.to)).map((l) => [id, l.to] as [string, string])),
       ...cards.flatMap((c) => c.targets.map((t) => [cardId(c), t] as [string, string])),
     ];
-    const moves = tidyLayout(start, board.map(([id, r]) => ({ id, r })), links, { ...tidyPrefs, iterations: 260 });
+    const moves = tidyLayout(start, board.map(([id, r]) => ({ id, r })), links, { ...tidyPrefs, iterations: 260, structure: false });
     const at = new Map(cards.map((c) => {
       const m = moves.get(cardId(c))!;
       return [c.key, { x: m.x, y: m.y, w: c.w, h: c.h }] as const;

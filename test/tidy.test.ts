@@ -80,3 +80,37 @@ describe("修正20", () => {
     expect(parseNode(serializeNode(n), "aaaaaaaaaa").refs[0]).toMatchObject({ color: 3, fill: 5 });
   });
 });
+
+describe("修正23", () => {
+  it("子が 30 ある真ん中: 整理すると、文字が縦に詰まらず、重ならず、線が文字の上をほとんど通らない", () => {
+    const items: TidyItem[] = [{ id: "hub", r: { x: 500, y: 300, w: 160, h: 28 } }];
+    const L: [string, string][] = [];
+    for (let i = 0; i < 30; i++) {
+      items.push({ id: "c" + i, r: { x: 300 + hash("x" + i) * 500, y: 200 + hash("y" + i) * 300, w: 90 + hash("w" + i) * 200, h: hash("h" + i) > 0.7 ? 50 : 28 } });
+      L.push(["hub", "c" + i]);
+      if (i % 5 === 0) (items.push({ id: "g" + i, r: { x: 400 + hash("gx" + i) * 300, y: 250 + hash("gy" + i) * 200, w: 140, h: 28 } }), L.push(["c" + i, "g" + i]));
+    }
+    const after = apply(items, tidyLayout(items, [], L, {}));
+    const crowd = (its: TidyItem[]) => {
+      let c = 0;
+      for (let i = 0; i < its.length; i++)
+        for (let j = i + 1; j < its.length; j++) {
+          const a = its[i].r, b = its[j].r;
+          if (Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 0 && Math.max(a.y, b.y) - Math.min(a.y + a.h, b.y + b.h) < 16) c++;
+        }
+      return c;
+    };
+    const m = tidyMetrics(after, L);
+    expect(crowd(after)).toBe(0);
+    expect(m.overlap).toBe(0);
+    expect(m.through).toBeLessThanOrEqual(2);
+    expect(m.shallow).toBeLessThanOrEqual(1);
+  });
+  it("四角の並べ替え: 1 つだけ長い名前があっても、ほかの列は広がらない", () => {
+    const items: TidyItem[] = Array.from({ length: 19 }, (_, i) => ({ id: "n" + i, r: { x: 0, y: i * 40, w: i === 18 ? 600 : 150, h: 56 } }));
+    const m = arrangeInOrder(items, items.map((i) => i.id), "grid", 16, 12);
+    const xs = [...new Set([...m.values()].map((p) => p.x))].sort((a, b) => a - b);
+    expect(xs.length).toBeGreaterThanOrEqual(2);
+    for (let k = 1; k < xs.length; k++) expect(xs[k] - xs[k - 1]).toBe(166); // 150 + 16(長いのは最後の列)
+  });
+});
