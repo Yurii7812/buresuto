@@ -89,36 +89,42 @@ const INFLATE = 1.0; // 詰まった所を広げるときの余白(つながっ�
  * 最初の形(2026-11-30 作り直し 2): ストレス最小化(Graphviz の neato と同じ考え)。
  * 線でたどった近さ(線の長さの和)を、画面の上の距離にする。網の目のようにつながったボードでも、木とみなさないので
  * 余った線が画面を横切らない。出発点は今の並び(左上の物は左上のまま、向きが残る)。
- * かたまり(線でつながった物の集まり)ごとに解き、かたまりは今の場所の近くで重ならないように離す。
+ * 選んでいない物(fixed)も、動かない目印として形に入れる(一部だけ選んで整理したとき、選ばなかった物への線が
+ * 画面を横切らないように。2026-11-30 利用者「こっちは変わんない」)。
+ * かたまり(線でつながった物の集まり)ごとに解き、動かない物を含まないかたまりは、重ならないように離す。
  */
-function stressSeed(movable: Box[], E: [string, string][], gap: number, freeGap: number, jitter: number, seed: number): Map<string, P2> {
-  const n = movable.length;
-  const idx = new Map(movable.map((b, i) => [b.id, i]));
-  const adj: { j: number; L: number }[][] = movable.map(() => []);
+function stressSeed(movable: Box[], fixed: Box[], E: [string, string][], gap: number, freeGap: number, jitter: number, seed: number): Map<string, P2> {
+  const nodes = [...movable, ...fixed];
+  const nm = movable.length, n = nodes.length;
+  const isMov = (i: number) => i < nm;
+  const idx = new Map(nodes.map((b, i) => [b.id, i]));
   // 線の長さ: 2 つの物の大きさ(横に長い文字は横に半分だけ数える) + 隙間
   const edgeLen = (a: Box, b: Box) => (a.w + b.w) / 4 + (a.h + b.h) / 2 + gap * 1.4;
-  // 線の多い物(子が多い真ん中など)は、つながっている物が全員まわりに並べるだけの長さにする
-  const nb: number[][] = movable.map(() => []);
+  const nb: number[][] = nodes.map(() => []);
+  const pairs: [number, number, string][] = [];
   for (const [a, b] of E) {
     const i = idx.get(a), j = idx.get(b);
-    if (i !== undefined && j !== undefined && i !== j) (nb[i].push(j), nb[j].push(i));
+    if (i === undefined || j === undefined || i === j || (!isMov(i) && !isMov(j))) continue;
+    nb[i].push(j);
+    nb[j].push(i);
+    pairs.push([i, j, a + b]);
   }
-  const ring = nb.map((ns) => (ns.length < HUB ? 0 : ns.reduce((t, k) => t + movable[k].w * 0.55 + movable[k].h + freeGap * 0.7, 0) / (Math.PI * 2)) * 0.65);
-  for (const [a, b] of E) {
-    const i = idx.get(a), j = idx.get(b);
-    if (i === undefined || j === undefined || i === j) continue;
+  // 線の多い物(子が多い真ん中など)は、つながっている物が全員まわりに並べるだけの長さにする
+  const ring = nb.map((ns) => (ns.length < HUB ? 0 : (ns.reduce((t, k) => t + nodes[k].w * 0.55 + nodes[k].h + freeGap * 0.7, 0) / (Math.PI * 2)) * 0.65));
+  const adj: { j: number; L: number }[][] = nodes.map(() => []);
+  for (const [i, j, key] of pairs) {
     // 込み入った集まり(線の両端に、同じ物がつながっている = 三角形が多い所)ほど線を長く。
     // 互いにつながり合った物が、全員同じ距離に固まらないように(2026-11-30 利用者「密集しすぎ」)
     const common = nb[i].filter((k) => nb[j].includes(k)).length;
     const busy = 1 + DENSE * Math.sqrt(common);
-    const L = Math.max(edgeLen(movable[i], movable[j]) * busy, ring[i], ring[j]) * (1 + jitter * 0.3 * (hash(a + b + seed) * 2 - 1));
+    const L = Math.max(edgeLen(nodes[i], nodes[j]) * busy, ring[i], ring[j]) * (1 + jitter * 0.3 * (hash(key + seed) * 2 - 1));
     adj[i].push({ j, L });
     adj[j].push({ j: i, L });
   }
-  // かたまり
+  // かたまり(動く物を含むものだけ)
   const comp = new Array<number>(n).fill(-1);
   const comps: number[][] = [];
-  for (let s0 = 0; s0 < n; s0++) {
+  for (let s0 = 0; s0 < nm; s0++) {
     if (comp[s0] >= 0) continue;
     const c: number[] = [], q = [s0];
     comp[s0] = comps.length;
@@ -129,8 +135,9 @@ function stressSeed(movable: Box[], E: [string, string][], gap: number, freeGap:
     }
     comps.push(c);
   }
-  const X = movable.map((b) => C(b).x), Y = movable.map((b) => C(b).y);
-  for (const c of comps) {
+  const X = nodes.map((b) => C(b).x), Y = nodes.map((b) => C(b).y);
+  const anchored = comps.map((c) => c.some((v) => !isMov(v)));
+  for (const [ci, c] of comps.entries()) {
     if (c.length < 2) continue;
     const m = c.length, local = new Map(c.map((v, k) => [v, k]));
     // 線でたどった近さ(ダイクストラ)
@@ -150,16 +157,20 @@ function stressSeed(movable: Box[], E: [string, string][], gap: number, freeGap:
         }
       }
     }
-    // 今の並びを、線の長さにだいたい合う大きさにしてから始める(向きは残る)
-    let sumNow = 0, sumWant = 0;
-    for (let a = 0; a < m; a++)
-      for (let b = a + 1; b < m; b++) (sumNow += Math.hypot(X[c[a]] - X[c[b]], Y[c[a]] - Y[c[b]]) / D[a][b], (sumWant += 1));
-    const scale = sumNow > 0 ? sumWant / sumNow : 1;
     const cx = c.reduce((t, v) => t + X[v], 0) / m, cy = c.reduce((t, v) => t + Y[v], 0) / m;
-    const x = c.map((v) => cx + (X[v] - cx) * scale + (hash("x" + v + seed) - 0.5)), y = c.map((v) => cy + (Y[v] - cy) * scale + (hash("y" + v + seed) - 0.5));
-    // ストレス最小化(SMACOF の 1 点ずつの更新)
+    // 動かない物がないかたまりは、今の並びを線の長さにだいたい合う大きさにしてから始める(向きは残る)
+    let scale = 1;
+    if (!anchored[ci]) {
+      let sumNow = 0, cnt = 0;
+      for (let a = 0; a < m; a++) for (let b = a + 1; b < m; b++) (sumNow += Math.hypot(X[c[a]] - X[c[b]], Y[c[a]] - Y[c[b]]) / D[a][b], cnt++);
+      scale = sumNow > 0 ? cnt / sumNow : 1;
+    }
+    const x = c.map((v) => (isMov(v) ? cx + (X[v] - cx) * scale + (hash("x" + v + seed) - 0.5) : X[v]));
+    const y = c.map((v) => (isMov(v) ? cy + (Y[v] - cy) * scale + (hash("y" + v + seed) - 0.5) : Y[v]));
+    // ストレス最小化(SMACOF の 1 点ずつの更新)。動く物だけを動かす
     for (let it = 0; it < 200; it++) {
       for (let a = 0; a < m; a++) {
+        if (!isMov(c[a])) continue;
         let nx = 0, ny = 0, ws = 0;
         for (let b = 0; b < m; b++) {
           if (a === b) continue;
@@ -173,43 +184,50 @@ function stressSeed(movable: Box[], E: [string, string][], gap: number, freeGap:
         y[a] = ny / ws;
       }
     }
-    // 真ん中は今の場所のまま
-    const nx0 = x.reduce((t, v) => t + v, 0) / m, ny0 = y.reduce((t, v) => t + v, 0) / m;
-    c.forEach((v, k) => ((X[v] = x[k] - nx0 + cx), (Y[v] = y[k] - ny0 + cy)));
+    if (anchored[ci]) c.forEach((v, k) => isMov(v) && ((X[v] = x[k]), (Y[v] = y[k])));
+    else {
+      // 真ん中は今の場所のまま
+      const nx0 = x.reduce((t, v) => t + v, 0) / m, ny0 = y.reduce((t, v) => t + v, 0) / m;
+      c.forEach((v, k) => ((X[v] = x[k] - nx0 + cx), (Y[v] = y[k] - ny0 + cy)));
+    }
   }
   // 詰まった所を広げる: 文字の箱を余白つきで考えて、重なりを外す(Graphviz の overlap removal と同じ考え)。
-  // 網の目の真ん中のように、線でたどると近い物が多い所だけが内側から押し広げられ、全体の形は残る
+  // 動く物どうしは半分ずつ、動かない物とは動く物だけが離れる
   const mx = freeGap * INFLATE, my = freeGap * INFLATE * 0.75 + 6;
   for (let pass = 0; pass < 300; pass++) {
     let moved = false;
-    for (let a = 0; a < n; a++)
+    for (let a = 0; a < nm; a++)
       for (let b = a + 1; b < n; b++) {
-        const A = movable[a], B = movable[b];
+        const A = nodes[a], B = nodes[b];
         const ox = (A.w + B.w) / 2 + mx - Math.abs(X[a] - X[b]), oy = (A.h + B.h) / 2 + my - Math.abs(Y[a] - Y[b]);
         if (ox <= 0 || oy <= 0) continue;
         moved = true;
-        if (ox / (A.w + B.w) < oy / (A.h + B.h) * VERT) {
-          const s = (X[a] >= X[b] ? 1 : -1) * (ox / 2 + 0.5);
-          X[a] += s; X[b] -= s;
+        const sa = isMov(b) ? 0.5 : 1, sb = isMov(b) ? 0.5 : 0;
+        if (ox / (A.w + B.w) < (oy / (A.h + B.h)) * VERT) {
+          const s = (X[a] >= X[b] ? 1 : -1) * (ox + 1);
+          X[a] += s * sa; X[b] -= s * sb;
         } else {
-          const s = (Y[a] >= Y[b] ? 1 : -1) * (oy / 2 + 0.5);
-          Y[a] += s; Y[b] -= s;
+          const s = (Y[a] >= Y[b] ? 1 : -1) * (oy + 1);
+          Y[a] += s * sa; Y[b] -= s * sb;
         }
       }
     if (!moved) break;
   }
-  // かたまりどうしが重なっていたら、小さい方を離す
-  const bb = comps.map((c) => {
-    const x0 = Math.min(...c.map((v) => X[v] - movable[v].w / 2)), x1 = Math.max(...c.map((v) => X[v] + movable[v].w / 2));
-    const y0 = Math.min(...c.map((v) => Y[v] - movable[v].h / 2)), y1 = Math.max(...c.map((v) => Y[v] + movable[v].h / 2));
-    return { x0, y0, x1, y1 };
-  });
-  const order = comps.map((_, k) => k).sort((a, b) => comps[b].length - comps[a].length);
+  // 動かない物を含まないかたまりどうしが重なっていたら、小さい方を離す
+  const free = comps.map((_, k) => k).filter((k) => !anchored[k]);
+  const bb = new Map(free.map((k) => {
+    const c = comps[k];
+    return [k, {
+      x0: Math.min(...c.map((v) => X[v] - nodes[v].w / 2)), x1: Math.max(...c.map((v) => X[v] + nodes[v].w / 2)),
+      y0: Math.min(...c.map((v) => Y[v] - nodes[v].h / 2)), y1: Math.max(...c.map((v) => Y[v] + nodes[v].h / 2)),
+    }];
+  }));
+  const order = free.sort((a, b) => comps[b].length - comps[a].length);
   for (let pass = 0; pass < 60; pass++) {
     let moved = false;
     for (let ai = 0; ai < order.length; ai++)
       for (let bi = ai + 1; bi < order.length; bi++) {
-        const A = bb[order[ai]], B = bb[order[bi]], k = order[bi]; // B(小さい方)を動かす
+        const A = bb.get(order[ai])!, B = bb.get(order[bi])!, k = order[bi]; // B(小さい方)を動かす
         const ox = Math.min(A.x1, B.x1) - Math.max(A.x0, B.x0) + freeGap, oy = Math.min(A.y1, B.y1) - Math.max(A.y0, B.y0) + freeGap;
         if (ox <= 0 || oy <= 0) continue;
         moved = true;
@@ -258,7 +276,7 @@ export function tidyLayout(movableIn: TidyItem[], fixedIn: TidyItem[], links: [s
     return [clip(A, B), clip(B, A)];
   };
   // 最初の形は、線のつながりから作る(今の散らかった並びからは始めない)
-  const seedPos = opts.structure === false ? new Map(movable.map((n) => [n.id, { x: n.x, y: n.y }])) : stressSeed(movable.map((n) => P.get(n.id)!), E, gap, freeGap, jitter, seed);
+  const seedPos = opts.structure === false ? new Map(movable.map((n) => [n.id, { x: n.x, y: n.y }])) : stressSeed(movable.map((n) => P.get(n.id)!), fixed.map((n) => P.get(n.id)!), E, gap, freeGap, jitter, seed);
   for (const [id, p] of seedPos) {
     const b = P.get(id)!;
     b.x = p.x;
