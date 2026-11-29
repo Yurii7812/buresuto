@@ -225,6 +225,8 @@ export class Canvas {
   /** 直前の整理(つまみを動かしたとき、これを置き換える) */
   private tidySession: { group: string; ids: string; depth: number } | null = null;
   private tidyTimer = 0;
+  /** グループの中にいるときの、このグループの居場所(上の端の道標。2026-11-30 修正21 利用者「E で上だけにバー」) */
+  private placeBar: HTMLElement;
   private backlinkCache: { sig: string; at: Map<string, Rect> } | null = null;
   private backlinkLayer: HTMLElement;
   private backlinksMode = false;
@@ -266,7 +268,18 @@ export class Canvas {
       }
       e.stopPropagation();
     });
-    this.el.append(this.world, this.organizeBox);
+    this.placeBar = h("div", { class: "place-bar", hidden: true, role: "navigation", "aria-label": T.placeBarLabel });
+    this.placeBar.addEventListener("pointerdown", (e) => e.stopPropagation());
+    this.placeBar.addEventListener("dblclick", (e) => e.stopPropagation());
+    // 幅より多いときは、ホイールで横に動かす(ボードは動かさない。2026-11-30 利用者)
+    this.placeBar.addEventListener("wheel", (e) => {
+      e.stopPropagation();
+      const bar = this.placeBar;
+      if (bar.scrollWidth <= bar.clientWidth) return;
+      e.preventDefault();
+      bar.scrollLeft += Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+    }, { passive: false });
+    this.el.append(this.world, this.organizeBox, this.placeBar);
     parent.append(this.el);
     this.bind();
   }
@@ -774,7 +787,52 @@ export class Canvas {
   }
 
   /** 表示中のノードへ参照元を直接つなぎ、表示位置だけを動かす。 */
+  /** このグループがほかのどこにいるか(所属先・引用している所・リンクしている物)を、上の端に道標で */
+  private renderPlaceBar(): void {
+    const bar = this.placeBar;
+    const g = this.group;
+    if (!this.backlinksMode || !this.host.goToBacklink || this.readOnly || g === ROOT_ID || !this.v.exists(g)) {
+      bar.hidden = true;
+      bar.replaceChildren();
+      return;
+    }
+    type Place = { key: string; arrow: string; name: string; why: string; go: () => void };
+    const places: Place[] = [];
+    const seen = new Set<string>();
+    const groupName = (id: string) => (id === ROOT_ID ? T.home : this.v.get(id)?.title || T.untitledGroup);
+    for (const p of this.v.parentsOf(g)) {
+      if (seen.has("g" + p)) continue;
+      seen.add("g" + p);
+      places.push({ key: "g" + p, arrow: "↑", name: groupName(p), why: T.placeMember, go: () => this.host.goToBacklink?.(p, g, false) });
+    }
+    for (const q of this.v.quotedBy(g)) {
+      if (q === g || seen.has("g" + q)) continue;
+      seen.add("g" + q);
+      places.push({ key: "q" + q, arrow: "↗", name: groupName(q), why: T.placeQuoted, go: () => this.host.goToBacklink?.(q, g, false) });
+    }
+    for (const src of this.v.backlinksOf(g)) {
+      const n = this.v.get(src);
+      if (!n || src === g || seen.has("n" + src) || this.v.parentsOf(src).includes(g)) continue; // 中の物からのリンクは、ふだんのバックリンクで見える
+      seen.add("n" + src);
+      const body = bodyLinkTargets(n.body).includes(g);
+      const at = this.v.parentsOf(src)[0];
+      if (!at) continue;
+      places.push({ key: "n" + src, arrow: "↗", name: (n.type === "alias" ? this.v.get(n.target ?? "")?.title : n.title) || T.untitled, why: body ? T.placeLinkedBody : T.placeLinked, go: () => this.host.goToBacklink?.(at, src, body) });
+    }
+    bar.replaceChildren();
+    bar.hidden = !places.length;
+    for (const p of places) {
+      const b = h("button", { class: "place-sign", type: "button", title: `${p.name} · ${p.why}` }, h("span", { class: "arr", text: p.arrow }), h("span", { class: "nm", text: p.name }), h("small", { text: p.why }));
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        p.go();
+      });
+      bar.append(b);
+    }
+  }
+
   private renderNodeBacklinks(): void {
+    this.renderPlaceBar();
     this.backlinkLayer.replaceChildren();
     for (const id of this.backlinkOffsets.keys()) this.els.get(id)?.style.removeProperty("translate");
     this.backlinkOffsets.clear();

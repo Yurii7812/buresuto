@@ -567,6 +567,49 @@ test("修正20: 名前順に並べる(数は数の順)・引用の色はこの�
   expect(look.line).toBe("2px");
 });
 
+test("修正21: グループの中でバックリンクを付けると、上の端にこのグループの居場所が道標で出る", async () => {
+  const ids = await page.evaluate(() => {
+    const { canvas, vault } = (window as any).__app;
+    const g = vault.create({ type: "group", title: "ブレストの思想", group: canvas.group, x: 300, y: 300 }).id;
+    vault.create({ type: "text", title: "中の文", group: g, x: 0, y: 0 });
+    const q = vault.create({ type: "group", title: "2026-11-27", group: canvas.group, x: 600, y: 300 }).id;
+    vault.addRef(q, g, 50, 50);
+    const n = vault.create({ type: "note", title: "ブレストの補助", group: canvas.group, x: 300, y: 500 }).id;
+    vault.setBody(n, `[ブレストの思想](${g}.md) の補助として`);
+    canvas.renderNow();
+    (window as any).__app.openGroup(g);
+    return { g, q, n };
+  });
+  const bar = page.locator(".place-bar");
+  await expect(bar).toBeHidden();
+  await page.locator(".tbtn.backlinks-btn").click();
+  await expect(bar).toBeVisible();
+  await expect(bar.locator(".place-sign")).toHaveCount(3);
+  await expect(bar.locator(".place-sign", { hasText: "所属" })).toContainText("ホーム");
+  await expect(bar.locator(".place-sign", { hasText: "ここで引用" })).toContainText("2026-11-27");
+  await expect(bar.locator(".place-sign", { hasText: "本文からリンク" })).toContainText("ブレストの補助");
+  await shot("place-bar");
+  await bar.locator(".place-sign", { hasText: "ここで引用" }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__app.canvas.group)).toBe(ids.q);
+  // 飛んだ先(2026-11-27)の居場所はホームだけ
+  await expect(bar.locator(".place-sign")).toHaveCount(1);
+  await expect(bar.locator(".place-sign")).toContainText("ホーム");
+  // 幅より多いときは、バーの上のホイールで横に動く(ボードは動かない)
+  await page.evaluate(() => {
+    const { vault, canvas } = (window as any).__app;
+    for (let i = 0; i < 14; i++) vault.addRef(vault.create({ type: "group", title: "とても長い名前の引用しているグループ " + i, group: "root", x: 2000 + i * 300, y: 2000 }).id, canvas.group, 0, 0);
+    canvas.renderNow();
+  });
+  await expect(bar.locator(".place-sign")).toHaveCount(15);
+  const view = await page.evaluate(() => ({ ...(window as any).__app.canvas.view }));
+  const box = (await bar.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, 300);
+  await expect.poll(() => bar.evaluate((e) => e.scrollLeft)).toBeGreaterThan(0);
+  expect(await page.evaluate(() => ({ ...(window as any).__app.canvas.view }))).toEqual(view);
+  await page.locator(".tbtn.backlinks-btn").click();
+});
+
 test("修正18: Backspace は選択を削除せず履歴へ戻り、Delete は削除する", async () => {
   const data = await page.evaluate(() => {
     const a = (window as any).__app;
