@@ -1873,7 +1873,7 @@ test("2026-11-25 修正11: 引用は緑の枠・1 回クリックで元の場所
   await page.keyboard.press("Escape"); // 選びを外して、ふだんの見た目で
   // 引用は、文字に枠をかけず左にうすい緑の線(2026-11-30 修正20。前は緑の枠)
   expect(await al.evaluate((e) => getComputedStyle(e).outlineStyle)).toBe("none");
-  expect(await al.evaluate((e) => getComputedStyle(e, "::before").width)).toBe("2px");
+  expect(await al.evaluate((e) => getComputedStyle(e, "::before").width)).toBe("3px");
   expect(await al.evaluate((e) => getComputedStyle(e, "::before").backgroundColor)).toMatch(/63, 159, 95|0\.24|oklab|color\(/);
   await expect(al.locator(".jump-btn")).toHaveCount(0); // 文字の引用には ↗ を出さない
   await al.click();
@@ -2159,7 +2159,7 @@ test("2026-11-26 修正14: Ctrl+V は複製・Ctrl+Q は引用。ノートの文
   await expect(cite).toHaveCount(1);
   await page.keyboard.press("Escape"); // 選びを外して、ふだんの見た目で
   expect(await cite.evaluate((e) => getComputedStyle(e).outlineStyle)).toBe("none");
-  expect(await cite.evaluate((e) => getComputedStyle(e, "::before").width)).toBe("2px");
+  expect(await cite.evaluate((e) => getComputedStyle(e, "::before").width)).toBe("3px");
   await settle();
   const body = await page.evaluate((id) => (window as unknown as { __app: A }).__app.vault.get(id).body, note);
   expect(body).toMatch(/\[ここが引用したい所です\]\(#q-[a-z0-9]{8}\)/);

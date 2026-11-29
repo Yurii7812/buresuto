@@ -134,6 +134,8 @@ class App {
   private sidePrevTab: SideTab | null = null; // 自動で開く前の欄(自動で閉じるとき、これに戻す)
   state: AppState = { views: {}, graphOpen: false, graphMode: "local", sideTab: "map", lastGroup: ROOT_ID };
   config: Config = {};
+  /** 上のバーの「バックリンク」を押したのと同じ(Ctrl+Shift+B) */
+  private toggleBacklinks: () => void = () => {};
   draw: DrawConfig = { ...DEFAULT_CONFIG };
   dir = "";
   private tabs: TabState[] = [];
@@ -322,8 +324,9 @@ class App {
       backlinks.setAttribute("aria-pressed", String(this.backlinksMode));
       this.canvas.setBacklinksMode(this.backlinksMode);
       this.peek?.setBacklinksMode(this.backlinksMode);
-    }, T.backlinksBtn, "surround");
+    }, T.backlinksBtn + " (Ctrl+Shift+B)", "surround");
     backlinks.setAttribute("aria-pressed", "false");
+    this.toggleBacklinks = () => backlinks.click();
     const bar = h(
       "header",
       { class: "topbar" },
@@ -1496,6 +1499,77 @@ class App {
     if (body) this.openBody(id, { pane: side });
   }
 
+  /**
+   * ショートカットのキーボードの絵(2026-11-30 利用者「? から見れるショートカットが見づらい」)。
+   * Ctrl・Ctrl+Shift・Alt・キーだけ の段を切り替えると、キーの上に何をするかが出る。押す(乗せる)と下に説明
+   */
+  private keyboardMap(): HTMLElement {
+    const MODS = ["Ctrl", "Shift", "Alt"];
+    type Hit = { desc: string };
+    const layers = new Map<string, Map<string, Hit[]>>();
+    const norm = (k: string) => (k.length === 1 ? k.toUpperCase() : k);
+    for (const sec of localizedShortcuts(languageOfBrowser()))
+      for (const it of sec.items)
+        for (const [ci, chord] of it.keys.entries()) {
+          // 「A / B」の書き方で押し方が 2 つなら、説明も「/」で分ける(Ctrl+Tab 次 / Ctrl+Shift+Tab 前)
+          const parts = it.desc.split("/");
+          const desc = parts.length === it.keys.length ? parts[ci].trim() : it.desc;
+          const mods = chord.filter((k) => MODS.includes(k));
+          const rest = chord.filter((k) => !MODS.includes(k));
+          if (rest.length !== 1) continue;
+          const layer = MODS.filter((m) => mods.includes(m)).join("+");
+          const key = norm(rest[0]);
+          const m = layers.get(layer) ?? layers.set(layer, new Map()).get(layer)!;
+          (m.get(key) ?? m.set(key, []).get(key)!).push({ desc });
+        }
+    const short = (d: string) => {
+      const s = d.split(/[(（・、。/]/)[0].trim();
+      return [...s].length > 9 ? [...s].slice(0, 8).join("") + "…" : s;
+    };
+    const ROWS = [
+      ["Esc", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
+      ["Tab", "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "[", "]", "\\"],
+      ["A", "S", "D", "F", "G", "H", "J", "K", "L", "Enter"],
+      ["Z", "X", "C", "V", "B", "N", "M", ",", ".", "/"],
+      ["Home", "Delete", "Backspace", "←", "↑", "↓", "→", "PageUp", "PageDown"],
+    ];
+    const tabs: [string, string][] = [["Ctrl", "Ctrl"], ["Ctrl+Shift", "Ctrl+Shift"], ["Alt", "Alt"], ["", T.keysAlone]];
+    let layer = "Ctrl";
+    const board = h("div", { class: "kb-board" });
+    const caption = h("div", { class: "kb-caption", text: T.keysHint });
+    const tabBtns = tabs.map(([l, label]) => {
+      const b = h("button", { type: "button", class: "kb-tab", text: label, "aria-pressed": String(l === layer) });
+      b.addEventListener("click", () => {
+        layer = l;
+        tabBtns.forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+        draw();
+      });
+      return b;
+    });
+    const draw = () => {
+      const m = layers.get(layer) ?? new Map<string, Hit[]>();
+      board.replaceChildren(
+        ...ROWS.map((row, ri) =>
+          h(
+            "div",
+            { class: "kb-row r" + ri },
+            ...row.map((k) => {
+              const hits = m.get(k) ?? [];
+              const key = h("button", { type: "button", class: "kb-key" + (hits.length ? " used" : "") + (k.length > 2 ? " wide" : "") }, h("span", { class: "kb-cap", text: k }), h("span", { class: "kb-what", text: hits.length ? short(hits[0].desc) : "" }));
+              const show = () => (caption.textContent = hits.length ? `${layer ? layer + "+" : ""}${k}: ${hits.map((x) => x.desc).join(" / ")}` : T.keysHint);
+              key.addEventListener("mouseenter", show);
+              key.addEventListener("focus", show);
+              key.addEventListener("click", show);
+              return key;
+            }),
+          ),
+        ),
+      );
+    };
+    draw();
+    return h("div", { class: "kb-map" }, h("div", { class: "kb-tabs", role: "group" }, ...tabBtns), board, caption);
+  }
+
   goToNode(id: string, openBody: boolean, home = false, anchor?: string, pane: "left" | "right" = "left"): void {
     if (!this.vault.exists(id)) return;
     // もう左右のどちらかのタブで開いているノートなら、そのタブを見せる(2026-11-26 修正14)
@@ -2603,6 +2677,7 @@ class App {
         ),
       ),
     );
+    const keymap = this.keyboardMap();
     const close = h("button", { class: "btn primary", text: "OK" });
     const box = h(
       "div",
@@ -2615,6 +2690,7 @@ class App {
       h("div", { class: "set-row" }, h("span", { class: "set-label", text: T.groupTitleSet }), gtRow, h("span", { class: "muted small", text: T.groupTitleHelp })),
       h("div", { class: "set-row" }, h("span", { class: "set-label", text: T.vaultLabel }), h("code", { text: this.dir }), open),
       h("div", { class: "modal-title sub", text: T.shortcutsTitle }),
+      keymap,
       table,
       h("p", { class: "muted small", text: T.credits }),
       h("div", { class: "row-end" }, close),
@@ -2670,6 +2746,12 @@ class App {
       if (document.querySelector(".backdrop") || menuOpen() || drawMenuOpen()) return; // 窓が開いている
       const inField = (e.target as Element)?.closest?.("input, textarea, .ProseMirror");
       const k = e.key.toLowerCase();
+      // バックリンクを出す/しまう(2026-11-30 利用者)
+      if (e.ctrlKey && e.shiftKey && !e.altKey && k === "b") {
+        e.preventDefault();
+        this.toggleBacklinks();
+        return;
+      }
       // 検索は Ctrl+F・ボードの中を探すのは Ctrl+K(2026-11-26 利用者が入れ替え)
       if (e.ctrlKey && !e.shiftKey && k === "f") {
         e.preventDefault();

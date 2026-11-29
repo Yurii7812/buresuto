@@ -150,20 +150,36 @@ export function spreadFrom(items: ArrItem[], factor: number, obstacles: ArrItem[
   return out;
 }
 
-/** 並べ替え(2026-11-30 修正20): order の順に、選んだ物の左上から縦一列に並べる(左をそろえる) */
-export function stackInOrder(items: ArrItem[], order: string[], spacing = 12): Map<string, { x: number; y: number }> {
+export type SortShape = "v" | "h" | "grid";
+/**
+ * 並べ替え(2026-11-30): order の順に、選んだ物の左上から並べる。
+ * v = 縦一列(左をそろえる)・h = 横一列(上をそろえる)・grid = 四角(マスの大きさをそろえ、上から下へ詰めて列ごとに右へ)
+ */
+export function arrangeInOrder(items: ArrItem[], order: string[], shape: SortShape = "v", gapX = 16, gapY = 12): Map<string, { x: number; y: number }> {
   const by = new Map(items.map((i) => [i.id, i]));
   const list = order.map((id) => by.get(id)).filter((i): i is ArrItem => !!i);
   const moves = new Map<string, { x: number; y: number }>();
   if (list.length < 2) return moves;
-  const x0 = Math.min(...list.map((i) => i.r.x));
-  let y = Math.min(...list.map((i) => i.r.y));
+  const x0 = Math.min(...list.map((i) => i.r.x)), y0 = Math.min(...list.map((i) => i.r.y));
+  if (shape === "grid") {
+    const cw = Math.max(...list.map((i) => i.r.w)), ch = Math.max(...list.map((i) => i.r.h));
+    // 全体がだいたい四角になる列の数。ただし 1 列は 10 個まで・4 個以上なら 2 列以上(縦に長くなりすぎない)
+    const square = Math.round(Math.sqrt((list.length * (ch + gapY)) / (cw + gapX)));
+    const cols = Math.max(1, Math.min(list.length, Math.max(square, Math.ceil(list.length / 10), list.length >= 4 ? 2 : 1)));
+    const rows = Math.ceil(list.length / cols);
+    list.forEach((i, k) => moves.set(i.id, { x: Math.round(x0 + Math.floor(k / rows) * (cw + gapX)), y: Math.round(y0 + (k % rows) * (ch + gapY)) }));
+    return moves;
+  }
+  let x = x0, y = y0;
   for (const i of list) {
-    moves.set(i.id, { x: Math.round(x0), y: Math.round(y) });
-    y += i.r.h + spacing;
+    moves.set(i.id, { x: Math.round(x), y: Math.round(y) });
+    if (shape === "h") x += i.r.w + gapX;
+    else y += i.r.h + gapY;
   }
   return moves;
 }
+/** 縦一列(前の名前のまま) */
+export const stackInOrder = (items: ArrItem[], order: string[], spacing = 12) => arrangeInOrder(items, order, "v", 16, spacing);
 
 /** 選んだ物をそろえる: 縦 = 左をそろえて上から順に、横 = 上をそろえて左から順に(順番は今の並びのまま) */
 export function alignItems(items: ArrItem[], axis: "v" | "h", spacing = axis === "v" ? 12 : 28): Map<string, { x: number; y: number }> {

@@ -42,7 +42,7 @@ describe("整理", () => {
   });
 });
 
-import { stackInOrder } from "../src/core/arrange";
+import { arrangeInOrder, stackInOrder } from "../src/core/arrange";
 import { parseNode, serializeNode } from "../src/core/frontmatter";
 
 describe("修正20", () => {
@@ -62,6 +62,15 @@ describe("修正20", () => {
     expect(m.get("c")).toEqual({ x: 10, y: 50 });
     expect(m.get("a")).toEqual({ x: 10, y: 82 });
     expect(m.get("b")).toEqual({ x: 10, y: 114 });
+  });
+  it("並べ替え: 四角は、マスをそろえて上から下へ詰め、列ごとに右へ", () => {
+    const items: TidyItem[] = Array.from({ length: 7 }, (_, i) => ({ id: "n" + i, r: { x: 500 - i * 10, y: 300 + i * 7, w: 100 + (i % 3) * 20, h: 30 } }));
+    const m = arrangeInOrder(items, items.map((i) => i.id), "grid", 16, 12);
+    const cols = new Set([...m.values()].map((p) => p.x));
+    expect(cols.size).toBeGreaterThan(1);
+    const rows = Math.ceil(7 / cols.size);
+    expect(m.get("n1")).toEqual({ x: m.get("n0")!.x, y: m.get("n0")!.y + 42 });
+    expect(m.get("n" + rows)!.x).toBe(m.get("n0")!.x + 140 + 16);
   });
   it("引用の、このボードだけの色はファイルに残る", () => {
     const src = "---\nid: aaaaaaaaaa\ntitle: 箱\ntype: group\nmembers: []\nrefs:\n  - { id: bbbbbbbbbb, x: 1, y: 2, color: 3, fill: 5 }\n---\n";

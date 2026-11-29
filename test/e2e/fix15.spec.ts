@@ -507,7 +507,7 @@ test("修正19: 整理の横の設定でつまみを出し、動かすとすぐ�
   const before = await geometry();
   const panel = page.locator(".tidy-panel");
   await expect(panel).toBeHidden();
-  await page.getByRole("button", { name: "整理の設定" }).click();
+  await page.getByRole("button", { name: "整理と配置" }).click();
   await expect(panel).toBeVisible();
   await page.getByRole("button", { name: "整理", exact: true }).click();
   const first = await geometry();
@@ -564,7 +564,8 @@ test("修正20: 名前順に並べる(数は数の順)・引用の色はこの�
   await page.evaluate(() => (window as any).__app.canvas.setSelection([]));
   const look = await quote.evaluate((e) => ({ outline: getComputedStyle(e).outlineStyle, line: getComputedStyle(e, "::before").width }));
   expect(look.outline).toBe("none");
-  expect(look.line).toBe("2px");
+  expect(look.line).toBe("3px");
+  await shot("quote-line");
 });
 
 test("修正21: グループの中でバックリンクを付けると、上の端にこのグループの居場所が道標で出る", async () => {
@@ -608,6 +609,50 @@ test("修正21: グループの中でバックリンクを付けると、上の�
   await expect.poll(() => bar.evaluate((e) => e.scrollLeft)).toBeGreaterThan(0);
   expect(await page.evaluate(() => ({ ...(window as any).__app.canvas.view }))).toEqual(view);
   await page.locator(".tbtn.backlinks-btn").click();
+});
+
+test("修正22: 名前順に四角く並べる(上から下へ詰めて列ごとに右へ)・Ctrl+Shift+B・ショートカットのキーボードの絵", async () => {
+  const ids: string[] = await page.evaluate(() => {
+    const { canvas, vault } = (window as any).__app;
+    const out: string[] = [];
+    for (let i = 20; i >= 2; i--) out.push(vault.create({ type: "group", title: "修正" + i, group: canvas.group, x: 100 + ((i * 137) % 700), y: 100 + ((i * 59) % 400) }).id);
+    canvas.renderNow();
+    canvas.setSelection(out);
+    canvas.el.focus();
+    return out.reverse(); // 修正2 … 修正20
+  });
+  await page.getByRole("button", { name: "整理と配置" }).click();
+  const panel = page.locator(".tidy-panel");
+  await expect(panel.locator(".arr-tool")).toHaveCount(5);
+  await panel.getByRole("button", { name: /^四角/ }).click();
+  await panel.getByRole("button", { name: "名前順", exact: true }).click();
+  await shot("arrange-panel");
+  const rects = await page.evaluate((ids) => ids.map((id: string) => (window as any).__app.canvas.rectOf(id)), ids);
+  const xs = [...new Set(rects.map((r: { x: number }) => r.x))].sort((a: any, b: any) => a - b);
+  expect(xs.length).toBe(3); // 19 個は 3 列
+  const rows = Math.ceil(19 / 3);
+  for (let k = 1; k < 19; k++) {
+    const a = rects[k - 1], b = rects[k];
+    if (k % rows) (expect(b.x).toBe(a.x), expect(b.y).toBeGreaterThan(a.y)); // 同じ列は下へ
+    else expect(b.x).toBeGreaterThan(a.x); // 次の列
+  }
+  await page.keyboard.press("Control+z");
+  // Ctrl+Shift+B でバックリンク
+  const bl = page.locator(".tbtn.backlinks-btn");
+  await page.keyboard.press("Control+Shift+B");
+  await expect(bl).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Control+Shift+B");
+  await expect(bl).toHaveAttribute("aria-pressed", "false");
+  // ショートカットのキーボードの絵: Ctrl の段で F に「検索」
+  await page.keyboard.press("Control+/");
+  const f = page.locator(".kb-key", { has: page.locator(".kb-cap", { hasText: /^F$/ }) });
+  await expect(f).toHaveClass(/used/);
+  await f.hover();
+  await expect(page.locator(".kb-caption")).toContainText("Ctrl+F");
+  await page.locator(".kb-tab", { hasText: "Ctrl+Shift" }).click();
+  await expect(page.locator(".kb-key.used", { has: page.locator(".kb-cap", { hasText: /^B$/ }) })).toHaveCount(1);
+  await shot("keyboard-map");
+  await page.keyboard.press("Escape");
 });
 
 test("修正18: Backspace は選択を削除せず履歴へ戻り、Delete は削除する", async () => {

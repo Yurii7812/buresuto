@@ -1,7 +1,7 @@
 // 無限キャンバス(SPEC 4.2)。1 つのグループの中身(所属 + 引用)とペンの線を描き、操作をデータの操作に翻訳する。
 import { freeOffset, gap, placeAround, segHitsRect, type Rect } from "../core/placement";
 import { flattenOutline, layoutOutline, layoutPastedOutline, parseOutlineGraph, type OutlineLink, type OutlineNode } from "../core/outline";
-import { alignItems, resolveOverlaps, spreadFrom, stackInOrder, type ArrItem } from "../core/arrange";
+import { alignItems, arrangeInOrder, resolveOverlaps, spreadFrom, type ArrItem, type SortShape } from "../core/arrange";
 import { tidyLayout, TIDY_DEFAULTS, type TidyItem, type TidyOptions } from "../core/tidy";
 import { fromJsonCanvas, toOutlineText } from "../core/share";
 import { readZipEntry } from "./unzip";
@@ -47,6 +47,16 @@ const tidyPrefs: TidyOptions = (() => {
     return { ...TIDY_DEFAULTS, ...(o && typeof o === "object" ? o : {}) };
   } catch {
     return { ...TIDY_DEFAULTS };
+  }
+})();
+/** 並べ替えの形(縦一列・横一列・四角)。この PC だけで覚える */
+const SORT_KEY = "buresuto.sortShape";
+const sortPrefs: { shape: SortShape } = (() => {
+  try {
+    const v = localStorage.getItem(SORT_KEY);
+    return { shape: v === "h" || v === "grid" || v === "v" ? v : "grid" };
+  } catch {
+    return { shape: "grid" as SortShape };
   }
 })();
 function saveTidy(): void {
@@ -222,6 +232,7 @@ export class Canvas {
   private organizeButton: HTMLButtonElement;
   private organizeBox: HTMLElement;
   private tidyPanel: HTMLElement;
+  private tidyGear!: HTMLElement;
   /** 直前の整理(つまみを動かしたとき、これを置き換える) */
   private tidySession: { group: string; ids: string; depth: number } | null = null;
   private tidyTimer = 0;
@@ -251,11 +262,9 @@ export class Canvas {
     });
     // 整理の横の設定ボタン。押したときだけつまみを出す(ふだんはしまう。2026-11-30 利用者)
     const gear = h("button", { class: "canvas-organize tidy-gear", type: "button", text: "⚙", title: T.tidySettings, "aria-label": T.tidySettings, "aria-expanded": "false" });
+    this.tidyGear = gear;
     this.tidyPanel = this.makeTidyPanel();
-    gear.addEventListener("click", () => {
-      this.tidyPanel.hidden = !this.tidyPanel.hidden;
-      gear.setAttribute("aria-expanded", String(!this.tidyPanel.hidden));
-    });
+    gear.addEventListener("click", () => this.openTidyPanel(!!this.tidyPanel.hidden));
     this.organizeBox = h("div", { class: "canvas-organize-box", hidden: true }, this.tidyPanel, h("div", { class: "tidy-row" }, this.organizeButton, gear));
     this.organizeBox.addEventListener("pointerdown", (e) => e.stopPropagation());
     this.organizeBox.addEventListener("dblclick", (e) => e.stopPropagation());
@@ -266,6 +275,7 @@ export class Canvas {
         gear.setAttribute("aria-expanded", "false");
         this.el.focus({ preventScroll: true });
       }
+      if (e.ctrlKey || e.metaKey) return; // Ctrl+Z・Ctrl+Shift+B などは、いつもどおり効く
       e.stopPropagation();
     });
     this.placeBar = h("div", { class: "place-bar", hidden: true, role: "navigation", "aria-label": T.placeBarLabel });
@@ -2677,6 +2687,12 @@ export class Canvas {
       }
     });
   }
+  /** 整理と配置のパネルを出す/しまう(右クリックの「配置…」からも) */
+  openTidyPanel(open = true): void {
+    this.tidyPanel.hidden = !open;
+    this.tidyGear.setAttribute("aria-expanded", String(open));
+  }
+  /** 整理と配置のパネル(2026-11-30: 配置のメニューが縦に長く見づらい → 絵のボタンで 1 枚に) */
   private makeTidyPanel(): HTMLElement {
     const slider = (label: string, min: number, max: number, get: () => number, set: (v: number) => void, fmt: (v: number) => string) => {
       const out = h("output", { text: fmt(get()) });
@@ -2693,14 +2709,64 @@ export class Canvas {
       tidyPrefs.seed = (tidyPrefs.seed % 9999) + 1;
       this.tidyChanged(true);
     });
+    const icon = (paths: string) => {
+      const e = svg("svg", { viewBox: "0 0 24 24", width: 22, height: 22, "aria-hidden": "true" });
+      e.innerHTML = paths;
+      return e;
+    };
+    const tool = (label: string, hint: string, paths: string, run: () => void) => {
+      const b = h("button", { type: "button", class: "arr-tool", title: hint ? `${label} (${hint})` : label }, icon(paths), h("span", { text: label }));
+      b.addEventListener("click", () => run());
+      return b;
+    };
+    const box = '<rect x="3" y="4" width="8" height="5" rx="1"/><rect x="13" y="15" width="8" height="5" rx="1"/>';
+    const tools = h(
+      "div",
+      { class: "arr-tools" },
+      tool(T.arrResolve, "Alt+D", '<rect x="3" y="5" width="9" height="6" rx="1"/><rect x="12" y="13" width="9" height="6" rx="1"/><path d="M12 8h4m0 0-2-2m2 2-2 2"/>', () => this.resolveOverlapsNow()),
+      tool(T.arrSpread, "Alt+↑", box + '<path d="M9 13 5 17m0 0h3m-3 0v-3M15 11l4-4m0 0h-3m3 0v3"/>', () => this.spreadSelection(1.25)),
+      tool(T.arrShrink, "Alt+↓", box + '<path d="M6 16l3-3m0 0H6m3 0v3M18 8l-3 3m0 0h3m-3 0V8"/>', () => this.spreadSelection(1 / 1.25)),
+      tool(T.arrAlignV, "", '<path d="M5 3v18"/><rect x="7" y="4" width="11" height="4" rx="1"/><rect x="7" y="10" width="7" height="4" rx="1"/><rect x="7" y="16" width="13" height="4" rx="1"/>', () => this.alignSelection("v")),
+      tool(T.arrAlignH, "", '<path d="M3 5h18"/><rect x="4" y="7" width="4" height="11" rx="1"/><rect x="10" y="7" width="4" height="7" rx="1"/><rect x="16" y="7" width="4" height="13" rx="1"/>', () => this.alignSelection("h")),
+    );
+    // 並べ替え: 形(縦一列・横一列・四角)を選んでから、何の順かを押す
+    const shapes: [SortShape, string, string][] = [
+      ["v", T.sortShapeV, '<rect x="6" y="3" width="12" height="4" rx="1"/><rect x="6" y="10" width="12" height="4" rx="1"/><rect x="6" y="17" width="12" height="4" rx="1"/>'],
+      ["h", T.sortShapeH, '<rect x="2" y="9" width="6" height="6" rx="1"/><rect x="9" y="9" width="6" height="6" rx="1"/><rect x="16" y="9" width="6" height="6" rx="1"/>'],
+      ["grid", T.sortShapeGrid, '<rect x="3" y="3" width="8" height="5" rx="1"/><rect x="3" y="10" width="8" height="5" rx="1"/><rect x="3" y="17" width="8" height="4" rx="1"/><rect x="13" y="3" width="8" height="5" rx="1"/><rect x="13" y="10" width="8" height="5" rx="1"/>'],
+    ];
+    const shapeBtns = shapes.map(([k, label, paths]) => {
+      const b = h("button", { type: "button", class: "sort-shape", title: label, "aria-label": label, "aria-pressed": String(sortPrefs.shape === k) }, icon(paths));
+      b.addEventListener("click", () => {
+        sortPrefs.shape = k;
+        try {
+          localStorage.setItem(SORT_KEY, k);
+        } catch {
+          /* 覚えられなくても動く */
+        }
+        shapeBtns.forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+      });
+      return b;
+    });
+    const sortBtn = (label: string, by: "name" | "created" | "updated" | "color") => {
+      const b = h("button", { type: "button", class: "sort-by", text: label });
+      b.addEventListener("click", () => this.sortSelection(by));
+      return b;
+    };
     return h(
       "div",
       { class: "tidy-panel", hidden: true, role: "group", "aria-label": T.tidySettings },
+      h("div", { class: "tidy-sec", text: T.arrOrganize }),
       slider(T.tidyGap, 12, 90, () => tidyPrefs.gap, (v) => (tidyPrefs.gap = v), (v) => `${v}px`),
       slider(T.tidyFreeGap, 12, 160, () => tidyPrefs.freeGap, (v) => (tidyPrefs.freeGap = v), (v) => `${v}px`),
       slider(T.tidyJitter, 0, 70, () => Math.round(tidyPrefs.jitter * 100), (v) => (tidyPrefs.jitter = v / 100), (v) => `${v}%`),
       shuffle,
       h("small", { class: "tidy-hint", text: T.tidyHint }),
+      h("div", { class: "tidy-sec", text: T.arrMenu }),
+      tools,
+      h("div", { class: "tidy-sec", text: T.sortTitle }),
+      h("div", { class: "sort-row" }, h("span", { class: "sort-lab", text: T.sortShape }), h("div", { class: "sort-shapes", role: "group", "aria-label": T.sortShape }, ...shapeBtns)),
+      h("div", { class: "sort-bys" }, sortBtn(T.sortByName, "name"), sortBtn(T.sortByCreated, "created"), sortBtn(T.sortByUpdated, "updated"), sortBtn(T.sortByColor, "color")),
     );
   }
   /** つまみが動いた: 覚えて、選んでいる物を並べ直す(直前の整理は置き換える) */
@@ -2744,7 +2810,7 @@ export class Canvas {
   }
 
   /** 並べ替え(2026-11-30 修正20): 名前順(数は数として)・作った順・直した順(新しい物が上)・色ごと。縦一列に */
-  sortSelection(by: "name" | "created" | "updated" | "color"): void {
+  sortSelection(by: "name" | "created" | "updated" | "color", shape: SortShape = sortPrefs.shape): void {
     if (this.readOnly || this.selection.size < 2) return;
     const items = this.arrItems(this.selection);
     const coll = new Intl.Collator("ja", { numeric: true, sensitivity: "base" });
@@ -2762,7 +2828,7 @@ export class Canvas {
       color: (a, b) => rank(look(a).fill) - rank(look(b).fill) || rank(look(a).color) - rank(look(b).color) || coll.compare(name(a), name(b)),
     };
     const order = items.map((i) => i.id).sort(cmp[by]);
-    const moves = stackInOrder(items, order);
+    const moves = arrangeInOrder(items, order, shape);
     for (const i of items) {
       const m = moves.get(i.id);
       if (m && m.x === Math.round(i.r.x) && m.y === Math.round(i.r.y)) moves.delete(i.id);
@@ -3510,12 +3576,7 @@ export class Canvas {
           { label: T.arrShrink, hint: "Alt+↓", action: () => this.spreadSelection(1 / 1.25) },
           ...(many ? [
             { label: T.arrOrganize, desc: T.arrOrganizeTip, action: () => this.organizeSelection() },
-            { label: T.arrAlignV, action: () => this.alignSelection("v") },
-            { label: T.arrAlignH, action: () => this.alignSelection("h") },
-            { label: T.arrSortName, desc: T.arrSortDesc, action: () => this.sortSelection("name") },
-            { label: T.arrSortCreated, desc: T.arrSortDesc, action: () => this.sortSelection("created") },
-            { label: T.arrSortUpdated, desc: T.arrSortDesc, action: () => this.sortSelection("updated") },
-            { label: T.arrSortColor, desc: T.arrSortDesc, action: () => this.sortSelection("color") },
+            { label: T.arrMore, desc: T.arrMoreDesc, action: () => this.openTidyPanel() },
           ] : []),
         ],
       });
