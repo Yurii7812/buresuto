@@ -1,6 +1,6 @@
-# bresuto(ブレスト)
+# buresuto(ブレスト)
 
-2026-11-26 に ThinkDraw から改名。起動のコマンドは `bresuto`。
+アプリ名は BURESUTO、起動コマンドは `buresuto`。旧名で保存した設定やボードはそのまま開けます。
 
 「ページが一つだけ」の無限キャンバスに考えを書き散らし、散らかったら束ねてグループにする、デスクトップのノートアプリ。仕様は [SPEC.md](SPEC.md)。
 
@@ -13,10 +13,10 @@
 
 | OS | 貼り付けるもの |
 | --- | --- |
-| **Linux・macOS**(ターミナル) | `curl -fsSL https://raw.githubusercontent.com/Yurii7812/bresuto/main/install/bootstrap.sh \| sh` |
-| **Windows 10 / 11**(PowerShell) | `irm https://raw.githubusercontent.com/Yurii7812/bresuto/main/install/bootstrap.ps1 \| iex` |
+| **Linux・macOS**(ターミナル) | `curl -fsSL https://raw.githubusercontent.com/Yurii7812/buresuto/main/install/bootstrap.sh \| sh` |
+| **Windows 10 / 11**(PowerShell) | `irm https://raw.githubusercontent.com/Yurii7812/buresuto/main/install/bootstrap.ps1 \| iex` |
 
-- Linux: git と Node.js が無ければ用意して、作業フォルダ(`~/.local/share/bresuto`)を取ってきて組み立てる。起動は `bresuto`(メニューにも出る)、更新は `bresuto --update`。
+- Linux: git と Node.js が無ければ用意して、作業フォルダ(`~/.local/share/buresuto`)を取ってきて組み立てる。起動は `buresuto`(メニューにも出る)、更新は `buresuto --update`。
 - Mac: Releases のいちばん新しい完成品を「アプリケーション」に入れる(警告は出ない)。新しい版が出たら同じ 1 行をもう一度。
 - Windows: Releases のいちばん新しい完成品を入れる(警告は出ない)。そのあとは自動で更新する。
 - 共有ボードに入るだけなら、アプリは要らない(招待をブラウザで開く)。
@@ -25,14 +25,14 @@
 
 ターミナルを使わないなら、ファイルを落としてダブルクリックでもよい。
 
-[Releases](https://github.com/Yurii7812/bresuto/releases) から、使う OS のファイルを落とす。
+[Releases](https://github.com/Yurii7812/buresuto/releases) から、使う OS のファイルを落とす。
 
 | OS | ファイル | 入れ方 |
 |---|---|---|
-| Linux | `BRESUTO-版.AppImage` | 実行できるようにして(`chmod +x`)ダブルクリック。新しい版が出ると自動で落とし、知らせてくれる |
-| Linux(Debian・Ubuntu) | `bresuto_版_amd64.deb` | `sudo apt install ./bresuto_版_amd64.deb` |
-| Windows | `BRESUTO-Setup-版.exe` | ダブルクリック。署名が無いので「Windows によって PC が保護されました」が出たら「詳細情報 → 実行」。自動更新あり |
-| Mac | M1 以降は `BRESUTO-版-arm64.dmg`、Intel は `BRESUTO-版.dmg` | 開いてアプリケーションへ。署名が無いので、最初だけ右クリック →「開く」。自動更新は無い(新しい版を手で入れ替える) |
+| Linux | `BURESUTO-版.AppImage` | 実行できるようにして(`chmod +x`)ダブルクリック。新しい版が出ると自動で落とし、知らせてくれる |
+| Linux(Debian・Ubuntu) | `buresuto_版_amd64.deb` | `sudo apt install ./buresuto_版_amd64.deb` |
+| Windows | `BURESUTO-Setup-版.exe` | ダブルクリック。署名が無いので「Windows によって PC が保護されました」が出たら「詳細情報 → 実行」。自動更新あり |
+| Mac | M1 以降は `BURESUTO-版-arm64.dmg`、Intel は `BURESUTO-版.dmg` | 開いてアプリケーションへ。署名が無いので、最初だけ右クリック →「開く」。自動更新は無い(新しい版を手で入れ替える) |
 
 紙PKM(スキャンした紙のノートの取り込み)は、ImageMagick(`magick`)と poppler(`pdftoppm`)と OCR の道具を使う。Windows・Mac で使うときは、それらを別に入れる必要がある。
 
@@ -43,12 +43,12 @@
 ```sh
 npm install
 npm start          # まとめてから起動
-sh install/linux.sh   # ランチャー(アプリの検索)から「bresuto」、端末から「bresuto」で起動できるようにする
+sh install/linux.sh   # ランチャー(アプリの検索)から「buresuto」、端末から「buresuto」で起動できるようにする
 ```
 
-`install/linux.sh` は `~/.local/bin/bresuto`(この作業フォルダの `install/bresuto.sh` へのリンク)と `bresuto.desktop` を入れる(前の名前の `thinkdraw` は消す)。設定は `~/.config/bresuto/`(前の `~/.config/thinkdraw/` は最初の起動で写す。前のフォルダはそのまま残る)。起動のたびに作業フォルダをまとめ直すので、変更はすぐ効く。
+`install/linux.sh` は `~/.local/bin/buresuto`(この作業フォルダの `install/buresuto.sh` へのリンク)と `buresuto.desktop` を入れる(前の名前の `thinkdraw` は消す)。設定は `~/.config/buresuto/`(前の `~/.config/thinkdraw/` は最初の起動で写す。前のフォルダはそのまま残る)。起動のたびに作業フォルダをまとめ直すので、変更はすぐ効く。
 
-更新するには `bresuto --update`(作業フォルダで `git pull --ff-only` と `npm install` をしてから起動する)。
+更新するには `buresuto --update`(作業フォルダで `git pull --ff-only` と `npm install` をしてから起動する)。
 
 ## 共有ボードとブラウザ
 

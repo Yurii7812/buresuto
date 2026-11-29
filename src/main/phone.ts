@@ -1,4 +1,4 @@
-// スマホ(BRESUTO のスマホ用アプリ)と USB(adb)でやりとりする(2026-11-28。YuriiNote の phone.js を BRESUTO 用に写したもの)。
+// スマホ(BURESUTO のスマホ用アプリ)と USB(adb)でやりとりする(2026-11-28。YuriiNote の phone.js を BURESUTO 用に写したもの)。
 // スマホは files/inbox/ に新しいファイルだけを書く。PC は読んで取り込み、取り込んだ名前を files/imported.json で返す。
 // PC からスマホへ返すのは、取り込み済みの名前・時系列記録の種類の名前・PC で済んだタスクの id だけ(PC のノートなどは映さない)
 import { spawn } from "node:child_process";
@@ -54,7 +54,7 @@ async function ready(needApp = true): Promise<{ adb: string; A: (a: string[]) =>
   if (!devs.length) return { error: list.some((x) => x.state === "unauthorized") ? "スマホの画面に「USBデバッグを許可しますか？」と出ています。「許可」を押して、もう一度やってください。" : NO_PHONE };
   if (devs.length > 1) return { error: "スマホが 2 台以上つながっています。1 台だけにしてください。" };
   const serial = devs[0].serial, A = (a: string[]) => ["-s", serial, ...a];
-  if (needApp && !/package:/.test((await run(adb, A(["shell", "pm", "path", PKG]))).out.toString())) return { error: "スマホに BRESUTO のアプリが入っていません。「スマホにアプリを入れる…」で入れてください。" };
+  if (needApp && !/package:/.test((await run(adb, A(["shell", "pm", "path", PKG]))).out.toString())) return { error: "スマホに BURESUTO のアプリが入っていません。「スマホにアプリを入れる…」で入れてください。" };
   return { adb, A, serial };
 }
 
@@ -68,9 +68,9 @@ export async function listDevices(): Promise<{ serial: string; state: string }[]
 /** スマホ用アプリの APK: 配布版は resources、作業フォルダは downloads(android/build-apk.sh が置く)と gradle の出力の新しい方 */
 export function apkPath(appDir: string): string | null {
   const res = (process as { resourcesPath?: string }).resourcesPath;
-  const packaged = res && path.join(res, "BRESUTO-memo.apk");
+  const packaged = res && path.join(res, "BURESUTO-memo.apk");
   if (packaged && existsSync(packaged)) return packaged;
-  const c = [path.join(appDir, "downloads/BRESUTO-memo.apk"), path.join(appDir, "android/app/build/outputs/apk/fast/app-fast.apk")]
+  const c = [path.join(appDir, "downloads/BURESUTO-memo.apk"), path.join(appDir, "android/app/build/outputs/apk/fast/app-fast.apk")]
     .filter((f) => existsSync(f))
     .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
   return c[0] ?? null;
@@ -78,7 +78,7 @@ export function apkPath(appDir: string): string | null {
 
 /** スマホにアプリを入れる(USB) */
 export async function install(apk: string | null, say: (s: string) => void = () => {}): Promise<{ ok: boolean; message: string }> {
-  if (!apk) return { ok: false, message: "スマホ用アプリのファイルが見つかりません(downloads/BRESUTO-memo.apk)。sh android/build-apk.sh で作れます。" };
+  if (!apk) return { ok: false, message: "スマホ用アプリのファイルが見つかりません(downloads/BURESUTO-memo.apk)。sh android/build-apk.sh で作れます。" };
   const r = await ready(false);
   if ("error" in r) return { ok: false, message: r.error };
   say("スマホに入れています…");
@@ -87,7 +87,7 @@ export async function install(apk: string | null, say: (s: string) => void = () 
   say("アプリを最適化しています…(数十秒)");
   await run(r.adb, r.A(["shell", "cmd", "package", "compile", "-m", "speed", "-f", PKG]), { timeout: 240000 });
   await run(r.adb, r.A(["shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1"]));
-  return { ok: true, message: "スマホにアプリを入れました(BRESUTO)。" };
+  return { ok: true, message: "スマホにアプリを入れました(BURESUTO)。" };
 }
 
 const okName = (f: string) => /^[A-Za-z0-9][\w.-]*$/.test(f) && !/\.(tmp|part)$/.test(f);
@@ -113,7 +113,7 @@ async function put(name: "imported.json" | "kinds.json" | "tasks_done.json", tex
   const w = await run(r.adb, r.A(["shell", `sh -c 'cat > ${d}.tmp && mv ${d}.tmp ${d}'`]), { input: text });
   if (w.code === 0) return true;
   // 大きいときは push で
-  const tmp = path.join(tmpdir(), `bresuto-${process.pid}-${name}`);
+  const tmp = path.join(tmpdir(), `buresuto-${process.pid}-${name}`);
   try {
     await fs.writeFile(tmp, text);
     return (await run(r.adb, r.A(["push", tmp, d]))).code === 0;

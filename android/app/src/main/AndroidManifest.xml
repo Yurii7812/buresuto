@@ -12,11 +12,11 @@
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
 
     <application
-        android:label="BRESUTO"
+        android:label="BURESUTO"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:allowBackup="false"
-        android:theme="@style/Theme.Bresuto">
+        android:theme="@style/Theme.Buresuto">
         <activity
             android:name=".MainActivity"
             android:exported="true"

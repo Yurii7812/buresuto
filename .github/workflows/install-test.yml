@@ -15,14 +15,16 @@ jobs:
         run: sh install/get-mac.sh
       - name: 入ったか・起動するか
         run: |
-          APP=/Applications/BRESUTO.app
+          APP=/Applications/BURESUTO.app
+          if [ ! -d "$APP" ]; then APP=/Applications/BRESUTO.app; fi
           test -d "$APP"
+          NAME=$(basename "$APP" .app)
           codesign --verify --deep "$APP"
           xattr -p com.apple.quarantine "$APP" 2>/dev/null && { echo "ダウンロードの印が残っている"; exit 1; } || true
-          "$APP/Contents/MacOS/BRESUTO" > run.log 2>&1 &
+          "$APP/Contents/MacOS/$NAME" > run.log 2>&1 &
           sleep 15
-          pgrep -x BRESUTO || { cat run.log; exit 1; }
-          pkill -x BRESUTO || true
+          pgrep -x "$NAME" || { cat run.log; exit 1; }
+          pkill -x "$NAME" || true
   windows:
     runs-on: windows-latest
     steps:
@@ -33,13 +35,13 @@ jobs:
       - name: 入ったか・起動するか
         shell: pwsh
         run: |
-          $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter 'BRESUTO.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $exe) { throw 'BRESUTO.exe が見つかりません' }
+          $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter '*.exe' -ErrorAction SilentlyContinue | Where-Object { $_.Name -in 'BURESUTO.exe', 'BRESUTO.exe' } | Select-Object -First 1
+          if (-not $exe) { throw 'BURESUTO.exe が見つかりません' }
           Write-Host "入った所: $($exe.FullName)"
-          Start-Process $exe.FullName
+          $app = Start-Process $exe.FullName -PassThru
           Start-Sleep -Seconds 15
-          if (-not (Get-Process -Name 'BRESUTO' -ErrorAction SilentlyContinue)) { throw '起動していません' }
-          Stop-Process -Name 'BRESUTO' -Force
+          if ($app.HasExited) { throw '起動していません' }
+          Stop-Process -Id $app.Id -Force
   linux:
     runs-on: ubuntu-latest
     steps:
@@ -48,6 +50,6 @@ jobs:
         run: sh install/get-linux.sh
       - name: 入ったか
         run: |
-          ~/.local/bin/bresuto --version
-          test -x ~/.local/share/bresuto/src/node_modules/electron/dist/electron
-          test -f ~/.local/share/applications/bresuto.desktop
+          ~/.local/bin/buresuto --version
+          test -x ~/.local/share/buresuto/src/node_modules/electron/dist/electron
+          test -f ~/.local/share/applications/buresuto.desktop

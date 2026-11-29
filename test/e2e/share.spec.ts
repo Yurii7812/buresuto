@@ -8,7 +8,7 @@ import * as path from "node:path";
 // xvfb-run の外では動かさない(npm run test:e2e を使う)
 const HEADLESS_ARGS = ["--ozone-platform=x11", "."];
 function headlessEnv(): Record<string, string> {
-  if (!process.env.BRESUTO_HEADLESS) throw new Error("画面の試験は npm run test:e2e で(xvfb の中で)動かしてください");
+  if (!process.env.BURESUTO_HEADLESS) throw new Error("画面の試験は npm run test:e2e で(xvfb の中で)動かしてください");
   const env = { ...process.env } as Record<string, string>;
   delete env.WAYLAND_DISPLAY;
   delete env.ELECTRON_OZONE_PLATFORM_HINT;
@@ -20,7 +20,7 @@ let page: Page;
 let vault = "";
 let userData = "";
 let exportDir = "";
-const shots = process.env.BRESUTO_SHOTS;
+const shots = process.env.BURESUTO_SHOTS;
 
 function mdFiles(): Record<string, string> {
   const out: Record<string, string> = {};
@@ -40,7 +40,7 @@ test.beforeEach(async () => {
   vault = mkdtempSync(path.join(base, "td-vault-"));
   userData = mkdtempSync(path.join(base, "td-user-"));
   exportDir = mkdtempSync(path.join(base, "td-export-"));
-  app = await electron.launch({ args: HEADLESS_ARGS, env: { ...headlessEnv(), BRESUTO_VAULT: vault, BRESUTO_USERDATA: userData, BRESUTO_TEST: "1", BRESUTO_EXPORT_DIR: exportDir } });
+  app = await electron.launch({ args: HEADLESS_ARGS, env: { ...headlessEnv(), BURESUTO_VAULT: vault, BURESUTO_USERDATA: userData, BURESUTO_TEST: "1", BURESUTO_EXPORT_DIR: exportDir } });
   page = await app.firstWindow();
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.waitForSelector(".canvas");
@@ -61,13 +61,13 @@ async function write(x: number, y: number, t: string) {
 const idOf = (t: string) => Object.entries(mdFiles()).find(([, s]) => s.includes(`title: ${t}\n`))![0].replace(".md", "");
 
 
-// ---------- 共有ボード(2026-11-28): 2 つの BRESUTO をつなぐ ----------
+// ---------- 共有ボード(2026-11-28): 2 つの BURESUTO をつなぐ ----------
 async function launchSecond(): Promise<{ app: ElectronApplication; page: Page; vault: string; done: () => Promise<void> }> {
   const base = process.env.TMPDIR || tmpdir();
   const v = mkdtempSync(path.join(base, "td-vault2-"));
   const u = mkdtempSync(path.join(base, "td-user2-"));
   writeFileSync(path.join(u, "config.json"), JSON.stringify({ me: { pid: "guestpid01", name: "ゲスト", color: "#30a46c" } }));
-  const a = await electron.launch({ args: HEADLESS_ARGS, env: { ...headlessEnv(), BRESUTO_VAULT: v, BRESUTO_USERDATA: u, BRESUTO_TEST: "1" } });
+  const a = await electron.launch({ args: HEADLESS_ARGS, env: { ...headlessEnv(), BURESUTO_VAULT: v, BURESUTO_USERDATA: u, BURESUTO_TEST: "1" } });
   const p = await a.firstWindow();
   await p.setViewportSize({ width: 1280, height: 800 });
   await p.waitForSelector(".canvas");
@@ -90,7 +90,7 @@ test("共有ボード: 始める・入る・同時に書く・他人の文字は
   await expect(page.locator(".modal.share-modal")).toBeVisible({ timeout: 15000 });
   await page.locator(".modal.share-modal .btn.primary").click();
   await expect(page.locator(".shared-pane")).toBeVisible();
-  const info = await page.evaluate(() => (window as any).bresuto.shareInfo());
+  const info = await page.evaluate(() => (window as any).buresuto.shareInfo());
   const invite = info.local.replace("ws://", "http://").replace("/ws", "") + "/#" + info.code;
   // 入る
   const g = await launchSecond();
@@ -168,7 +168,7 @@ test("共有ボード: 招待の URL をブラウザで開くだけで入れる(
   await page.locator(".modal.ask .ask-input").fill("ブラウザ会");
   await page.locator(".modal.ask .ask-input").press("Enter");
   await page.locator(".modal.share-modal .btn.primary").click();
-  const info = await page.evaluate(() => (window as any).bresuto.shareInfo());
+  const info = await page.evaluate(() => (window as any).buresuto.shareInfo());
   const url = info.local.replace("ws://", "http://").replace("/ws", "") + "/#" + info.code;
   // 「ブラウザ」: アプリの中に、ふつうの窓を開いて URL を読む(アプリの窓口は無い)
   const [web] = await Promise.all([
@@ -229,7 +229,7 @@ test("共有ボード: 招待の URL をブラウザで開くだけで入れる(
 });
 
 test("修正17: ブラウザの個人ボードは招待なしで開き、再読み込みしても残る", async () => {
-  const local = await page.evaluate(async () => (await (window as any).bresuto.shareStart("試験")).local);
+  const local = await page.evaluate(async () => (await (window as any).buresuto.shareStart("試験")).local);
   const url = local.replace("ws://", "http://").replace(/ws$/, "");
   const [web] = await Promise.all([
     app.waitForEvent("window"),

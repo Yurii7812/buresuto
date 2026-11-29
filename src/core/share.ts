@@ -1,6 +1,6 @@
 // ほかのアプリと共有しやすい書き出し・読み込み(2026-11-27 利用者。質問票 br-1127b で形は私に任された)
 // - JSON Canvas(.canvas): Obsidian のキャンバスの公開された形式。位置・大きさ・色・線・線の言葉・囲いをそのまま持てる
-// - 網の箇条書き: bresuto の貼り付け(Ctrl+Q)と同じ書き方。字下げの木に、何度も出る物は「文 (n)」の番号。AI にも読み書きしやすい
+// - 網の箇条書き: buresuto の貼り付け(Ctrl+Q)と同じ書き方。字下げの木に、何度も出る物は「文 (n)」の番号。AI にも読み書きしやすい
 // - OPML: アウトライナー(Workflowy・Dynalist・Logseq など)向け。木だけ(網の線は入らない)
 import { labelOf } from "./export";
 import type { Rect } from "./placement";
@@ -26,7 +26,7 @@ function itemsOf(v: Vault, group: string, rectOf: (id: string) => Rect | undefin
 }
 
 // ---------- JSON Canvas ----------
-/** bresuto の色(1〜8)→ JSON Canvas のいつもの色(1 赤・2 橙・3 黄・4 緑・5 水色・6 紫) */
+/** buresuto の色(1〜8)→ JSON Canvas のいつもの色(1 赤・2 橙・3 黄・4 緑・5 水色・6 紫) */
 const CANVAS_COLOR = ["", "1", "2", "3", "4", "5", "6", "6", "1"];
 
 export function toJsonCanvas(v: Vault, group: string, rectOf: (id: string) => Rect | undefined, only?: Set<string>): string {
@@ -62,9 +62,9 @@ export function toJsonCanvas(v: Vault, group: string, rectOf: (id: string) => Re
     const title = n.type === "note" || n.type === "group" || n.file ? n.title : undefined;
     return [id, { color: n.color, fill: n.fill, title, byName, byColor }];
   }));
-  // JSON Canvas が共通に持てない属性は、BRESUTO に戻すための拡張に置く。
-  const bresuto = { version: 1, annotations, connections, strokes: only ? [] : v.strokesOf(group) };
-  return JSON.stringify({ nodes, edges, bresuto }, null, "\t") + "\n";
+  // JSON Canvas が共通に持てない属性は、BURESUTO に戻すための拡張に置く。
+  const buresuto = { version: 1, annotations, connections, strokes: only ? [] : v.strokesOf(group) };
+  return JSON.stringify({ nodes, edges, buresuto }, null, "\t") + "\n";
 }
 function endsOf(kind: LinkKind): { fromEnd?: string; toEnd: string } {
   if (kind === "arrow") return { toEnd: "arrow" };
@@ -85,8 +85,8 @@ export function fromJsonCanvas(src: string): CanvasImport {
     connections?: Record<string, { kind?: LinkKind; color?: number; at?: number; size?: number }>;
     strokes?: Omit<Stroke, "id">[];
   }
-  const j = JSON.parse(src) as { nodes?: Record<string, unknown>[]; edges?: Record<string, unknown>[]; bresuto?: Extension };
-  const ext = j.bresuto?.version === 1 ? j.bresuto : undefined;
+  const j = JSON.parse(src) as { nodes?: Record<string, unknown>[]; edges?: Record<string, unknown>[]; buresuto?: Extension; bresuto?: Extension };
+  const ext = [j.buresuto, j.bresuto].find((extension) => extension?.version === 1);
   const bounded = (n: unknown, min: number, max: number): number | undefined =>
     typeof n === "number" && Number.isFinite(n) && n >= min && n <= max ? n : undefined;
   const palette = (n: unknown) => typeof n === "number" && Number.isInteger(n) ? bounded(n, 0, 8) : undefined;
@@ -127,7 +127,7 @@ export function fromJsonCanvas(src: string): CanvasImport {
   return { nodes, edges, strokes };
 }
 
-// ---------- 網の箇条書き(bresuto の書き方) ----------
+// ---------- 網の箇条書き(buresuto の書き方) ----------
 /** 線の木を字下げに。2 回目に出てくる物・輪になる所は番号「(n)」で指す。線の言葉は子の行の頭の「(言葉)」 */
 export function toOutlineText(v: Vault, group: string, rectOf: (id: string) => Rect | undefined, only?: Set<string>): string {
   const items = itemsOf(v, group, rectOf, only).filter((i) => i.n.type !== "frame");

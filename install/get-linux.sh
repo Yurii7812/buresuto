@@ -1,26 +1,28 @@
 #!/bin/sh
-# BRESUTO を入れる・最新にする(Linux)。何度実行しても同じ結果になる(YuriiNote の入れ方と同じ形)
-#   はじめて:  curl -fsSL https://raw.githubusercontent.com/Yurii7812/bresuto/main/install/bootstrap.sh | sh
-#   あとから:  bresuto --update
+# BURESUTO を入れる・最新にする(Linux)。何度実行しても同じ結果になる(YuriiNote の入れ方と同じ形)
+#   はじめて:  curl -fsSL https://raw.githubusercontent.com/Yurii7812/buresuto/main/install/bootstrap.sh | sh
+#   あとから:  buresuto --update
 # やること: git と Node.js の用意 → 最新の取得 → 部品と組み立て → 起動コマンド・メニュー・アイコン。失敗したら、前の状態のまま
 set -eu
 if [ -z "${BR_REEXEC:-}" ]; then T=$(mktemp); cp "$0" "$T"; BR_REEXEC=1 exec sh "$T" "$@"; fi
-ROOT="${BRESUTO_ROOT:-$HOME/.local/share/bresuto}"
+ROOT="${BURESUTO_ROOT:-$HOME/.local/share/buresuto}"
 APP="$ROOT/src"
-REPO="${BRESUTO_REPO:-https://github.com/Yurii7812/bresuto.git}"
-BIN="$HOME/.local/bin"; LAUNCH="$BIN/bresuto"
+REPO="${BURESUTO_REPO:-https://github.com/Yurii7812/buresuto.git}"
+BIN="$HOME/.local/bin"; LAUNCH="$BIN/buresuto"
 say() { printf '%s\n' "$*"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 SUDO=""; [ "$(id -u)" = 0 ] || { have sudo && SUDO=sudo; }
 ARCH=$(uname -m)
 [ "$(uname -s)" = Linux ] || { say "Linux だけに対応しています"; exit 1; }
-# 作業フォルダから動かしている開発用の bresuto(install/linux.sh で入れたもの)があれば、触らない
-if [ -L "$LAUNCH" ] && [ -f "$(dirname "$(readlink -f "$LAUNCH")")/../.git/HEAD" ] 2>/dev/null; then
-  say "開発用の bresuto($(readlink -f "$LAUNCH"))が入っています。そのままにします(更新は bresuto --update)"
-  exit 0
-fi
+# 作業フォルダから動かしている開発用の buresuto(install/linux.sh で入れたもの)があれば、触らない
+for installed in "$LAUNCH" "$BIN/bresuto"; do
+  if [ -L "$installed" ] && [ -f "$(dirname "$(readlink -f "$installed")")/../.git/HEAD" ]; then
+    say "開発用のアプリ($(readlink -f "$installed"))が入っています。そのままにします"
+    exit 0
+  fi
+done
 mkdir -p "$ROOT" "$BIN"
-if pgrep -f "$APP/node_modules/electron" >/dev/null 2>&1; then say "BRESUTO が動いています。閉じてから、もう一度実行してください"; exit 1; fi
+if pgrep -f "$APP/node_modules/electron" >/dev/null 2>&1; then say "BURESUTO が動いています。閉じてから、もう一度実行してください"; exit 1; fi
 # ---- git
 if ! have git; then
   say "git を入れます"
@@ -64,49 +66,55 @@ mv "$NEW" "$APP"; rm -rf "$OLD"; cd "$APP"
 cat > "$LAUNCH" <<'LAUNCHER'
 #!/bin/sh
 set -eu
-ROOT="${BRESUTO_ROOT:-$HOME/.local/share/bresuto}"
+ROOT="${BURESUTO_ROOT:-$HOME/.local/share/buresuto}"
 APP="$ROOT/src"
 if [ -d "$ROOT/node/bin" ]; then PATH="$ROOT/node/bin:$PATH"; export PATH; fi
 case "${1:-}" in
   --update)
     if [ -f "$APP/install/get-linux.sh" ]; then exec sh "$APP/install/get-linux.sh"; fi
-    exec sh -c 'curl -fsSL https://raw.githubusercontent.com/Yurii7812/bresuto/main/install/bootstrap.sh | sh' ;;
+    exec sh -c 'curl -fsSL https://raw.githubusercontent.com/Yurii7812/buresuto/main/install/bootstrap.sh | sh' ;;
   --version) exec node -p 'require(process.argv[1]).version' "$APP/package.json" ;;
-  --help|-h) printf '%s\n' 'bresuto             アプリを起動' 'bresuto --update    最新版に更新' 'bresuto --version   バージョンを表示'; exit 0 ;;
+  --help|-h) printf '%s\n' 'buresuto             アプリを起動' 'buresuto --update    最新版に更新' 'buresuto --version   バージョンを表示'; exit 0 ;;
 esac
 [ -x "$APP/node_modules/electron/dist/electron" ] || {
   echo "アプリが見つかりません。次の 1 行で、入れ直してください:" >&2
-  echo "  curl -fsSL https://raw.githubusercontent.com/Yurii7812/bresuto/main/install/bootstrap.sh | sh" >&2
+  echo "  curl -fsSL https://raw.githubusercontent.com/Yurii7812/buresuto/main/install/bootstrap.sh | sh" >&2
   exit 1
 }
 exec "$APP/node_modules/electron/dist/electron" "$APP" "$@"
 LAUNCHER
 chmod +x "$LAUNCH"
-ln -sf "$LAUNCH" "$BIN/BRESUTO"
+ln -sf "$LAUNCH" "$BIN/BURESUTO"
+# 古い配布版から更新した場合も、既存のショートカットから起動できるようにする。
+if [ -f "$BIN/bresuto" ] && grep -Fq 'ROOT="${BRESUTO_ROOT:-$HOME/.local/share/bresuto}"' "$BIN/bresuto"; then
+  ln -sf "$LAUNCH" "$BIN/bresuto"
+  ln -sf "$LAUNCH" "$BIN/BRESUTO"
+  rm -f "$HOME/.local/share/applications/bresuto.desktop"
+fi
 # ---- アイコンとメニュー
 for s in 16 24 32 48 64 128 256 512; do
   d="$HOME/.local/share/icons/hicolor/${s}x${s}/apps"; mkdir -p "$d"
-  if have rsvg-convert; then rsvg-convert -w $s -h $s "$APP/assets/icon.svg" -o "$d/bresuto.png" 2>/dev/null || cp "$APP/assets/icon.png" "$d/bresuto.png"
-  else cp "$APP/assets/icon.png" "$d/bresuto.png"; fi
+  if have rsvg-convert; then rsvg-convert -w $s -h $s "$APP/assets/icon.svg" -o "$d/buresuto.png" 2>/dev/null || cp "$APP/assets/icon.png" "$d/buresuto.png"
+  else cp "$APP/assets/icon.png" "$d/buresuto.png"; fi
 done
 have gtk-update-icon-cache && gtk-update-icon-cache -q -f --ignore-theme-index "$HOME/.local/share/icons/hicolor" >/dev/null 2>&1 || true
 mkdir -p "$HOME/.local/share/applications"
-cat > "$HOME/.local/share/applications/bresuto.desktop" <<DESKTOP
+cat > "$HOME/.local/share/applications/buresuto.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=BRESUTO
+Name=BURESUTO
 GenericName=ブレスト・ノート
 Comment=無限キャンバスに書き散らして、束ねて整理する
 Exec="$LAUNCH" %U
-Icon=bresuto
+Icon=buresuto
 Terminal=false
 Categories=Office;Utility;
-Keywords=bresuto;BRESUTO;ブレスト;ノート;
+Keywords=buresuto;BURESUTO;ブレスト;ノート;
 StartupNotify=true
-StartupWMClass=bresuto
+StartupWMClass=buresuto
 DESKTOP
 have update-desktop-database && update-desktop-database "$HOME/.local/share/applications" >/dev/null 2>&1 || true
 have kbuildsycoca6 && kbuildsycoca6 >/dev/null 2>&1 || true
 say "入れました: バージョン $(node -p "require('./package.json').version")"
-case ":$PATH:" in *":$BIN:"*) say "ターミナルで bresuto と打つと開きます(メニューからも)。更新は bresuto --update" ;;
+case ":$PATH:" in *":$BIN:"*) say "ターミナルで buresuto と打つと開きます(メニューからも)。更新は buresuto --update" ;;
   *) say "$BIN が PATH に無いので、ターミナルでは $LAUNCH と打ってください(メニューからも開けます)" ;; esac

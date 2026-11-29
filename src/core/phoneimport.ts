@@ -1,4 +1,4 @@
-// スマホ(BRESUTO のスマホ用アプリ)の受信箱を、BRESUTO に取り込む(2026-11-28 利用者。質問票 br-1128c)。
+// スマホ(BURESUTO のスマホ用アプリ)の受信箱を、BURESUTO に取り込む(2026-11-28 利用者。質問票 br-1128c)。
 // - メモ帳(memo)・日記と時系列記録(diary) → その日のグループの記録ノート(種類ごとに 1 枚)の本文に、時刻つきで足す
 // - ノート(note。子・横つき) → ホームにノートとして置き、子は親から、横は親の親から線を引く
 // - タスク(task / taskdone) → ホームのチェックリスト「スマホのタスク」に足す・済みにする(繰り返しは期限を進める)
@@ -13,7 +13,7 @@ export interface PhoneFile {
 export interface PhoneState {
   /** 取り込んだ受信箱のファイルの名前と、そのときの updated(直したノートは取り込み直す) */
   seen: Record<string, string>;
-  /** スマホのノートの名前 → BRESUTO のノート ID */
+  /** スマホのノートの名前 → BURESUTO のノート ID */
   notes: Record<string, string>;
   /** スマホのタスクの id → チェックリストの 1 行(今の文) */
   tasks: Record<string, { text: string; repeat: string }>;

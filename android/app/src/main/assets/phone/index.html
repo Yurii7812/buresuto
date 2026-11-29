@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
-<title>BRESUTO</title>
+<title>BURESUTO</title>
 <style>
 :root{--bg:#fff;--fg:#25272e;--sub:#7c808c;--line:#e6e7ec;--acc:#3b5bdb;--acc-bg:#eef1ff;--red:#c0392b;--ok:#1f8a4c;--paper:#f6f6f1;--bub:#f3f4f7;--mine:#e8edff;
   --font:"Noto Sans JP","Hiragino Sans","Yu Gothic",system-ui,sans-serif}
@@ -441,7 +441,7 @@ function draw() {
   else if (tab === 'task') drawTask();
 }
 
-// ==== タスク(2026-11-28 BRESUTO) ====
+// ==== タスク(2026-11-28 BURESUTO) ====
 // 受信箱に task-*.json(作る)と taskdone-*.json(済み。繰り返しは、その回の期限)を書く。PC で済んだ物は、PC が tasks_done.json で返す(id だけ)
 let taskFilter = 'open';
 const addMonth = d => { const t = new Date(d + 'T12:00:00'); t.setMonth(t.getMonth() + 1); return `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`; };
@@ -701,7 +701,7 @@ function noteRec(body) {
 $('#note-send').onclick = () => {
   const el = $('#note-in'), body = el.value.replace(/\s+$/, ''); if (!body.trim()) return;
   const name = 'note-' + rid() + '.json'; save(name, noteRec(body)); el.value = ''; el.style.height = '';
-  nMode = null; nSearch = ''; $('#note-q').value = ''; load(); focusKey = 'ph:' + name; Native.setPref('focus', focusKey); drawNotes(); toast('📝 ノートを書きました（PC に取り込むと BRESUTO のホームに入ります）');
+  nMode = null; nSearch = ''; $('#note-q').value = ''; load(); focusKey = 'ph:' + name; Native.setPref('focus', focusKey); drawNotes(); toast('📝 ノートを書きました（PC に取り込むと BURESUTO のホームに入ります）');
 };
 autoGrow($('#note-in'));
 $('#n-arrow').onclick = () => insertTo($('#note-in'), '->');   // ほかのノートへのリンク。ID は、自分で続けて打つ

@@ -9,11 +9,11 @@ import { SharedClient } from "../renderer/shared";
 import { h, showMenu, toast } from "../renderer/ui";
 import { languageOfBrowser, setLanguage, T } from "../renderer/strings";
 
-// アプリの窓口(window.bresuto)の代わり: 外のリンクだけ開き、ほかは「使えない」
+// アプリの窓口(window.buresuto)の代わり: 外のリンクだけ開き、ほかは「使えない」
 const unsupported = async () => {
   throw new Error(webText("ブラウザでは使えません", "Unavailable in the browser"));
 };
-(window as unknown as { bresuto: unknown }).bresuto = new Proxy(
+(window as unknown as { buresuto: unknown }).buresuto = new Proxy(
   { openExternal: async (u: string) => void window.open(u, "_blank", "noopener"), urlTitle: async () => null, paperIndex: async () => ({ pages: [] }) },
   { get: (t, k) => (k in t ? (t as Record<string | symbol, unknown>)[k] : unsupported) },
 );
@@ -26,11 +26,11 @@ interface Me {
 }
 const COLORS = ["#e5484d", "#f76b15", "#ffb224", "#30a46c", "#12a594", "#0090ff", "#6e56cf", "#d6409f"];
 const webText = (ja: string, en: string) => document.documentElement.lang === "en" ? en : ja;
-const localKey = "bresuto.browser-vault";
+const localKey = "buresuto.browser-vault";
 
 function loadMe(): Me | null {
   try {
-    const m = JSON.parse(localStorage.getItem("bresuto.me") ?? "null");
+    const m = JSON.parse(localStorage.getItem("buresuto.me") ?? localStorage.getItem("bresuto.me") ?? "null");
     return m?.pid && m.name ? m : null;
   } catch {
     return null;
@@ -55,17 +55,17 @@ function askMe(): Promise<Me> {
     }
     const lang = h("button", { class: "btn", text: webText("English", "日本語") });
     lang.addEventListener("click", () => {
-      localStorage.setItem("bresuto.language", webText("en", "ja"));
+      localStorage.setItem("buresuto.language", webText("en", "ja"));
       location.reload();
     });
     const go = h("button", { class: "btn primary", text: webText("入る", "Join") });
-    const box = h("div", { class: "modal web-join" }, h("div", { class: "modal-title", text: webText("BRESUTO の共有ボードに入る", "Join a BRESUTO shared board") }), h("p", { class: "muted small", text: webText("ほかの人に見せる名前と色", "Choose the name and color others will see") }), name, chips, h("div", { class: "row-end" }, lang, go));
+    const box = h("div", { class: "modal web-join" }, h("div", { class: "modal-title", text: webText("BURESUTO の共有ボードに入る", "Join a BURESUTO shared board") }), h("p", { class: "muted small", text: webText("ほかの人に見せる名前と色", "Choose the name and color others will see") }), name, chips, h("div", { class: "row-end" }, lang, go));
     const back = h("div", { class: "backdrop" }, box);
     const done = () => {
       if (!name.value.trim()) return name.focus();
       const me: Me = { pid: old?.pid ?? Math.random().toString(36).slice(2, 12), name: name.value.trim().slice(0, 30), color };
       try {
-        localStorage.setItem("bresuto.me", JSON.stringify(me));
+        localStorage.setItem("buresuto.me", JSON.stringify(me));
       } catch {
         /* 覚えられなくても入れる */
       }
@@ -114,7 +114,7 @@ async function main(): Promise<void> {
   const language = h("button", { class: "tbtn", text: webText("English", "日本語"), title: "言語 / Language" });
   language.hidden = !!c;
   language.addEventListener("click", () => {
-    localStorage.setItem("bresuto.language", webText("en", "ja"));
+    localStorage.setItem("buresuto.language", webText("en", "ja"));
     location.reload();
   });
   const head = h("header", { class: "web-head" }, title, people, h("span", { class: "pane-space" }), home, open, pen, takeBtn, language);
@@ -123,7 +123,7 @@ async function main(): Promise<void> {
   const v = c?.vault ?? new Vault({ write: async () => {}, trash: async () => {} });
   if (!c) {
     try {
-      const saved = localStorage.getItem(localKey);
+      const saved = localStorage.getItem(localKey) ?? localStorage.getItem("bresuto.browser-vault");
       v.load(saved ? JSON.parse(saved) as FileEntry[] : []);
     } catch {
       v.load([]);

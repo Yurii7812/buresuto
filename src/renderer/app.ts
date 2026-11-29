@@ -1829,7 +1829,7 @@ class App {
   }
 
   // ---------- 全体の画面(見るだけ) ----------
-  // ---------- スマホ(BRESUTO のスマホ用アプリ。USB。2026-11-28) ----------
+  // ---------- スマホ(BURESUTO のスマホ用アプリ。USB。2026-11-28) ----------
   // vault は開いたあとで決まるので、そのつど読む
   readonly phone: PhoneSync = new PhoneSync({
     get vault() {
@@ -2555,7 +2555,7 @@ class App {
     language.addEventListener("change", async () => {
       const next = language.value;
       await this.flushAll();
-      localStorage.setItem("bresuto.language", next);
+      localStorage.setItem("buresuto.language", next);
       if (this.shared) return void toast(T.shareLanguageDeferred);
       location.reload();
     });

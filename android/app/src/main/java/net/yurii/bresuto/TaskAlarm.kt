@@ -14,7 +14,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * タスクの期限の知らせ(2026-11-28 BRESUTO)。画面が、知らせるタスクの一覧 [{id, text, at(ミリ秒)}] を渡すたびに、全部を組み直す。
+ * タスクの期限の知らせ(2026-11-28 BURESUTO)。画面が、知らせるタスクの一覧 [{id, text, at(ミリ秒)}] を渡すたびに、全部を組み直す。
  * 繰り返しのタスクは、済みにすると画面が次の期限で渡し直す。再起動のあとも BootReceiver から組み直す。
  */
 object TaskAlarm {

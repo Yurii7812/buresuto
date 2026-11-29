@@ -1,4 +1,4 @@
-// bresuto の中でコピーした物(2026-11-26 修正14)。Ctrl+V はいつもただの貼り付け、Ctrl+Q は引用として貼る。
+// buresuto の中でコピーした物(2026-11-26 修正14)。Ctrl+V はいつもただの貼り付け、Ctrl+Q は引用として貼る。
 // ノートの文章をコピーしたときは「どのノートのどこか」を覚える。ボードの物は canvas の refClip が覚える。
 // システムのクリップボードの文字が変わっていたら(ほかでコピーした)、覚えた物は使わない。
 export interface PassageClip {
@@ -21,7 +21,7 @@ export function setClip(c: Clip, text: string): void {
   lastText = text;
 }
 
-/** 今のクリップボードが、bresuto の中でコピーした物のままなら、それを返す */
+/** 今のクリップボードが、buresuto の中でコピーした物のままなら、それを返す */
 export async function currentClip(): Promise<Clip | null> {
   if (!last) return null;
   try {

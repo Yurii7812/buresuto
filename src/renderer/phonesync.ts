@@ -1,4 +1,4 @@
-// スマホ(BRESUTO のスマホ用アプリ)と USB でつないだとき(2026-11-28)。取り込み先は core/phoneimport.ts
+// スマホ(BURESUTO のスマホ用アプリ)と USB でつないだとき(2026-11-28)。取り込み先は core/phoneimport.ts
 import { doneTaskIds, emptyPhoneState, importPhone, type PhoneHost, type PhoneState } from "../core/phoneimport";
 import { ROOT_ID } from "../core/types";
 import type { Vault } from "../core/vault";

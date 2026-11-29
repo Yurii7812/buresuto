@@ -33,7 +33,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         with:
-          name: bresuto-${{ matrix.os }}
+          name: buresuto-${{ matrix.os }}
           path: |
             release/*.AppImage
             release/*.deb

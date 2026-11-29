@@ -9,7 +9,7 @@ import { flattenOutline, parseOutlineGraph } from "../../src/core/outline";
 // xvfb-run の外では動かさない(npm run test:e2e を使う)
 const HEADLESS_ARGS = ["--ozone-platform=x11", "."];
 function headlessEnv(): Record<string, string> {
-  if (!process.env.BRESUTO_HEADLESS) throw new Error("画面の試験は npm run test:e2e で(xvfb の中で)動かしてください");
+  if (!process.env.BURESUTO_HEADLESS) throw new Error("画面の試験は npm run test:e2e で(xvfb の中で)動かしてください");
   const env = { ...process.env } as Record<string, string>;
   delete env.WAYLAND_DISPLAY;
   delete env.ELECTRON_OZONE_PLATFORM_HINT;
@@ -21,7 +21,7 @@ let page: Page;
 let vault = "";
 let userData = "";
 let exportDir = "";
-const shots = process.env.BRESUTO_SHOTS;
+const shots = process.env.BURESUTO_SHOTS;
 
 function mdFiles(): Record<string, string> {
   const out: Record<string, string> = {};
@@ -41,7 +41,7 @@ test.beforeEach(async () => {
   vault = mkdtempSync(path.join(base, "td-vault-"));
   userData = mkdtempSync(path.join(base, "td-user-"));
   exportDir = mkdtempSync(path.join(base, "td-export-"));
-  app = await electron.launch({ args: HEADLESS_ARGS, env: { ...headlessEnv(), BRESUTO_VAULT: vault, BRESUTO_USERDATA: userData, BRESUTO_TEST: "1", BRESUTO_EXPORT_DIR: exportDir } });
+  app = await electron.launch({ args: HEADLESS_ARGS, env: { ...headlessEnv(), BURESUTO_VAULT: vault, BURESUTO_USERDATA: userData, BURESUTO_TEST: "1", BURESUTO_EXPORT_DIR: exportDir } });
   page = await app.firstWindow();
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.waitForSelector(".canvas");
@@ -289,7 +289,7 @@ test("修正15(2): コピーした字下げの文章を Ctrl+Q でマインド�
   await expect(link).toHaveAttribute("href", "https://example.com/");
   await link.click();
   await expect(page.locator("textarea.draft")).toHaveCount(0);
-  await expect.poll(() => app.evaluate(() => (globalThis as { __bresutoOpened?: string[] }).__bresutoOpened ?? [])).toContain("https://example.com/");
+  await expect.poll(() => app.evaluate(() => (globalThis as { __buresutoOpened?: string[] }).__buresutoOpened ?? [])).toContain("https://example.com/");
 });
 
 test("修正15(3): 線はまっすぐ・選ぶと線が太く色付きでつながる文字に下線・Alt+D で線と重なる文字だけどかす・番号 (n) で網を貼る(線の言葉は子の行の頭のかっこ)", async () => {

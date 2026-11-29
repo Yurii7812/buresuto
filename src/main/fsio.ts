@@ -5,9 +5,8 @@ import * as path from "node:path";
 import { randomBytes } from "node:crypto";
 import type { FileEntry, VaultIO } from "../core/vault";
 
-export const APP_DIR = ".bresuto";
-/** 前の名前(ThinkDraw)のときのアプリの置き場所。開いたときに .bresuto へ名前を変える(2026-11-26) */
-export const OLD_APP_DIR = ".thinkdraw";
+export const APP_DIR = ".buresuto";
+const OLD_APP_DIRS = [".bresuto", ".thinkdraw"];
 export const TRASH_DIR = ".trash";
 export const ASSETS_DIR = "assets";
 
@@ -32,9 +31,11 @@ function safeName(name: string): string {
 
 export class FsVaultIO implements VaultIO {
   constructor(readonly dir: string) {
-    const old = path.join(dir, OLD_APP_DIR), cur = path.join(dir, APP_DIR);
+    const cur = path.join(dir, APP_DIR);
+    if (existsSync(cur)) return;
+    const old = OLD_APP_DIRS.map((name) => path.join(dir, name)).find(existsSync);
     try {
-      if (existsSync(old) && !existsSync(cur)) renameSync(old, cur);
+      if (old) renameSync(old, cur);
     } catch {
       /* 変えられなければ新しく作る(前のフォルダはそのまま) */
     }

@@ -1,7 +1,7 @@
 import { EN, EN_PAPER, EN_SHORTCUT_KEYS, EN_SHORTCUTS } from "./strings.en";
 
 const JA = {
-  appName: "BRESUTO",
+  appName: "BURESUTO",
   untitled: "(無題)",
   untitledGroup: "(名前なし)",
   home: "ホーム",
@@ -31,7 +31,7 @@ const JA = {
   customNamePh: "例: 朝の問い",
   customLines: "カード(1 行 1 枚)",
   customLinesPh: "感謝: 今日ありがたいと思ったことは?\n体: 今、体はどう感じている?\n一番大事なことは?",
-  customHelp: "「言葉: 問い」と書くと、札には言葉、選ぶと問いが出ます。問いだけでもかまいません。保存先はこのフォルダの .bresuto/prompt-sets.json。",
+  customHelp: "「言葉: 問い」と書くと、札には言葉、選ぶと問いが出ます。問いだけでもかまいません。保存先はこのフォルダの .buresuto/prompt-sets.json。",
   customDelete: "この種類を消す",
   customSaved: (n: string) => `「${n}」を保存しました`,
   tabClose: "タブを閉じる",
@@ -91,7 +91,7 @@ const JA = {
   arrInsertDesc: "ここより先にある物を全部ずらす(並びはそのまま)",
   outlineGuideCopy: "マインドマップの書き方をコピー(AI に渡す用)",
   outlineGuideCopied: "書き方をコピーしました。AI への頼みごとの前に貼ってください",
-  outlineGuide: `次の書き方で、マインドマップ(ノードと線)にできる文章を書いてください。bresuto というアプリに貼ると、そのまま図になります。
+  outlineGuide: `次の書き方で、マインドマップ(ノードと線)にできる文章を書いてください。buresuto というアプリに貼ると、そのまま図になります。
 
 - 1 行 = 1 つのノード。字下げ(半角・全角スペースかタブ)で深くした行は、その上の行の子(線でつながる)。
 - 空行で分けた普通の文章は、同じ字下げの折り返しをまとめて 1 つのノードにする。
@@ -115,11 +115,11 @@ const JA = {
 (1): (原因)異常気象`,
   // スマホ(2026-11-28)
   phoneBtn: "スマホ",
-  phoneTip: "スマホ(BRESUTO のスマホ用アプリ)から取り込む・アプリを入れる。USB でつなぐと自動で取り込む",
+  phoneTip: "スマホ(BURESUTO のスマホ用アプリ)から取り込む・アプリを入れる。USB でつなぐと自動で取り込む",
   phonePull: "スマホから取り込む",
   phonePullDesc: "メモ帳・日記・時系列記録はその日のグループへ、ノートとタスクはホームへ、写真はその日へ、紙のカードは紙PKM へ(USB。つなぐと自動でも)",
   phoneInstall: "スマホにアプリを入れる…",
-  phoneInstallDesc: "USB でつないだスマホに、BRESUTO のスマホ用アプリを入れる(USB デバッグをオンに)",
+  phoneInstallDesc: "USB でつないだスマホに、BURESUTO のスマホ用アプリを入れる(USB デバッグをオンに)",
   phoneInstalling: "スマホにアプリを入れています…",
   // 共有ボード(2026-11-28)
   shareBtn: "共有",
@@ -151,7 +151,7 @@ const JA = {
   shareBadInvite: "招待の形が違います(https://〜#合言葉 の 1 行を、そのまま貼ってください)",
   shareFailed: (m: string) => `共有できませんでした: ${m}`,
   shareInviteTitle: "招待",
-  shareInviteHelp: "この 1 行を、入ってほしい人に送ってください(LINE など)。受け取った人は、ブラウザで開くだけで入れます(アプリを入れなくてよい。スマホでも)。BRESUTO のアプリなら、右上「共有」→「共有ボードに入る」に貼ります。このボードだけに入れます。外からの招待は、使えるようになるまで 10〜30 秒かかります(入る側は自動でつなぎ直します)。",
+  shareInviteHelp: "この 1 行を、入ってほしい人に送ってください(LINE など)。受け取った人は、ブラウザで開くだけで入れます(アプリを入れなくてよい。スマホでも)。BURESUTO のアプリなら、右上「共有」→「共有ボードに入る」に貼ります。このボードだけに入れます。外からの招待は、使えるようになるまで 10〜30 秒かかります(入る側は自動でつなぎ直します)。",
   shareInviteOut: "家の外からも入れる招待",
   shareInviteLan: "同じ Wi-Fi の中だけの招待",
   shareNoTunnel: (e: string) => `外からの招待は作れませんでした(${e})。cloudflared を入れると作れます: https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/`,
@@ -326,7 +326,7 @@ const JA = {
   exportCanvas: "JSON Canvas(.canvas)",
   exportCanvasDesc: "Obsidian のキャンバスなどで、位置・線・線の言葉・囲いのまま開ける",
   exportOutline: "網の箇条書き(.md)",
-  exportOutlineDesc: "線の木を字下げに。何度も出る物は「文 (1)」の番号。bresuto に Ctrl+Q で貼ると同じ図に戻る。AI にも読ませやすい",
+  exportOutlineDesc: "線の木を字下げに。何度も出る物は「文 (1)」の番号。buresuto に Ctrl+Q で貼ると同じ図に戻る。AI にも読ませやすい",
   exportOpml: "OPML(.opml)",
   exportOpmlDesc: "アウトライナー(Workflowy・Logseq など)向け。線の木だけ",
   exportCopyOutline: "網の箇条書きをコピー",
@@ -432,16 +432,16 @@ const JA = {
   refMark: "引用(ほかのグループの物を見せている)",
   pickQuoteTitle: "引用する先のグループを選ぶ",
   pickRefTitle: "ここに引用するものを選ぶ",
-  copiedMark: (n: number) => `bresuto: ${n} 件をコピー(Ctrl+V で複製・Ctrl+Q で引用として貼ります)`,
+  copiedMark: (n: number) => `buresuto: ${n} 件をコピー(Ctrl+V で複製・Ctrl+Q で引用として貼ります)`,
   copiedToast: (n: number) => `${n} 件をコピーしました(Markdown)。ここで Ctrl+V すると引用、ほかのアプリに貼ると文章になります。`,
-  cutMark: (n: number) => `bresuto: ${n} 件を切り取り(Ctrl+V で貼った所へ移します)`,
+  cutMark: (n: number) => `buresuto: ${n} 件を切り取り(Ctrl+V で貼った所へ移します)`,
   cutToast: (n: number) => `${n} 件を切り取りました。移したい所で Ctrl+V(やめるのは Esc)。`,
   pastedRefs: (n: number) => `${n} 件を引用として貼りました。`,
   pastedCut: (n: number) => `${n} 件を移しました。`,
   pastedCopies: (n: number) => `${n} 件を複製して貼りました(引用は Ctrl+Q)。`,
   pastedGroupsSkipped: (n: number) => `グループ ${n} 件は複製できないので貼っていません(Ctrl+Q で引用できます)。`,
   pastedGroupsOnly: "グループは複製できません。Ctrl+Q で引用として貼れます。",
-  quoteNothing: "引用できる物がありません(bresuto の中で Ctrl+C した物を、Ctrl+Q で引用として貼れます)",
+  quoteNothing: "引用できる物がありません(buresuto の中で Ctrl+C した物を、Ctrl+Q で引用として貼れます)",
   citePlaced: "ノートの文章を引用しました(押すと元の所へ)",
   citeTip: (t: string) => `「${t}」からの引用。押すと元の所を開く`,
   citeQuotedInNote: "引用しました(↩ で元の所へ)",
@@ -634,7 +634,7 @@ export function setLanguage(language: Language): void {
 
 export function languageOfBrowser(): Language {
   try {
-    const preference = localStorage.getItem("bresuto.language");
+    const preference = localStorage.getItem("buresuto.language") ?? localStorage.getItem("bresuto.language");
     if (preference === "ja" || preference === "en") return preference;
   } catch { /* Storage can be disabled. */ }
   return "ja";

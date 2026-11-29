@@ -2730,9 +2730,9 @@ export class Canvas {
     refClipVault = this.v;
     refCutFrom = cut ? this.group : null;
     // システムのコピーには Markdown を入れる(外のエディタや AI にそのまま貼れる。2026-11-24 統合仕様 2)。
-    // bresuto の中で貼ると、同じ文字なので引用(切り取りなら移動)になる。外で別の物をコピーすると、文字が変わるので使わない
+    // buresuto の中で貼ると、同じ文字なので引用(切り取りなら移動)になる。外で別の物をコピーすると、文字が変わるので使わない
     // コピーの形は、貼り付け(Ctrl+Q)で読む形と同じ「網の箇条書き」にそろえる(2026-11-28 修正16)。
-    // 線の木を字下げ、何度も出る物は「文 (1)」、線の言葉は「(言葉)」。ほかのアプリ・AI に貼っても読みやすく、BRESUTO に Ctrl+Q で貼ると同じ図に戻る
+    // 線の木を字下げ、何度も出る物は「文 (1)」、線の言葉は「(言葉)」。ほかのアプリ・AI に貼っても読みやすく、BURESUTO に Ctrl+Q で貼ると同じ図に戻る
     refClipMark = toOutlineText(this.v, this.group, (i) => this.rects.get(i), new Set(ids)).trim() || (cut ? T.cutMark : T.copiedMark)(ids.length);
     void navigator.clipboard?.writeText(refClipMark).catch(() => {});
     setClip({ kind: "nodes" }, refClipMark);

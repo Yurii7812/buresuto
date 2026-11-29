@@ -8,7 +8,7 @@ import * as path from "node:path";
 // xvfb-run の外では動かさない(npm run test:e2e を使う)
 const HEADLESS_ARGS = ["--ozone-platform=x11", "."];
 function headlessEnv(): Record<string, string> {
-  if (!process.env.BRESUTO_HEADLESS) throw new Error("画面の試験は npm run test:e2e で(xvfb の中で)動かしてください");
+  if (!process.env.BURESUTO_HEADLESS) throw new Error("画面の試験は npm run test:e2e で(xvfb の中で)動かしてください");
   const env = { ...process.env } as Record<string, string>;
   delete env.WAYLAND_DISPLAY;
   delete env.ELECTRON_OZONE_PLATFORM_HINT;
@@ -20,7 +20,7 @@ let page: Page;
 let vault = "";
 let userData = "";
 let exportDir = "";
-const shots = process.env.BRESUTO_SHOTS;
+const shots = process.env.BURESUTO_SHOTS;
 
 function mdFiles(): Record<string, string> {
   const out: Record<string, string> = {};
@@ -40,7 +40,7 @@ test.beforeEach(async () => {
   vault = mkdtempSync(path.join(base, "td-vault-"));
   userData = mkdtempSync(path.join(base, "td-user-"));
   exportDir = mkdtempSync(path.join(base, "td-export-"));
-  app = await electron.launch({ args: HEADLESS_ARGS, env: { ...headlessEnv(), BRESUTO_VAULT: vault, BRESUTO_USERDATA: userData, BRESUTO_TEST: "1", BRESUTO_EXPORT_DIR: exportDir } });
+  app = await electron.launch({ args: HEADLESS_ARGS, env: { ...headlessEnv(), BURESUTO_VAULT: vault, BURESUTO_USERDATA: userData, BURESUTO_TEST: "1", BURESUTO_EXPORT_DIR: exportDir } });
   page = await app.firstWindow();
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.waitForSelector(".canvas");

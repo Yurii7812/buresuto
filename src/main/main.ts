@@ -11,12 +11,16 @@ import * as Phone from "./phone";
 import type { BoardState } from "../core/session";
 
 // 試験のときは、利用者の設定・フォルダに触らないよう、環境変数で場所を差し替える
-// 設定の置き場所: ~/.config/bresuto(2026-11-26 に ThinkDraw から改名。前の ~/.config/thinkdraw があれば最初の起動で写す)
-if (process.env.BRESUTO_USERDATA) app.setPath("userData", process.env.BRESUTO_USERDATA);
+for (const name of ["USERDATA", "VAULT", "TEST", "EXPORT_DIR", "PICK_FILES", "DEVTOOLS"]) {
+  const legacy = process.env[`BRESUTO_${name}`];
+  if (legacy !== undefined) process.env[`BURESUTO_${name}`] ??= legacy;
+}
+// 初回の起動時に、以前の名前で保存した設定を読み継ぐ。
+if (process.env.BURESUTO_USERDATA) app.setPath("userData", process.env.BURESUTO_USERDATA);
 else {
-  const dir = path.join(app.getPath("appData"), "bresuto");
-  const old = path.join(app.getPath("appData"), "thinkdraw");
-  if (!existsSync(dir) && existsSync(old)) {
+  const dir = path.join(app.getPath("appData"), "buresuto");
+  const old = ["bresuto", "thinkdraw"].map((name) => path.join(app.getPath("appData"), name)).find(existsSync);
+  if (!existsSync(dir) && old) {
     try {
       cpSync(old, dir, { recursive: true, filter: (src) => !/[\\/](Singleton\w*|lockfile)$/.test(src) });
     } catch {
@@ -26,7 +30,7 @@ else {
   app.setPath("userData", dir);
 }
 // 画面の試験(xvfb)では、窓が隠れていると見なされて描画が止まることがあるので、止めないようにする
-if (process.env.BRESUTO_TEST) {
+if (process.env.BURESUTO_TEST) {
   app.commandLine.appendSwitch("ozone-platform", "x11"); // 試験の窓は xvfb の中だけに出す
   app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
   app.commandLine.appendSwitch("disable-renderer-backgrounding");
@@ -35,9 +39,9 @@ if (process.env.BRESUTO_TEST) {
 
 /** 画面の試験では、ブラウザ・ほかのアプリを本当に開かず、開こうとした物を覚えるだけ(利用者の画面に出さない) */
 function testOpened(what: string): boolean {
-  if (!process.env.BRESUTO_TEST) return false;
-  const g = globalThis as { __bresutoOpened?: string[] };
-  (g.__bresutoOpened ??= []).push(what);
+  if (!process.env.BURESUTO_TEST) return false;
+  const g = globalThis as { __buresutoOpened?: string[] };
+  (g.__buresutoOpened ??= []).push(what);
   return true;
 }
 
@@ -85,7 +89,7 @@ async function openVault(dir: string): Promise<string> {
   io = new FsVaultIO(dir);
   await fs.mkdir(dir, { recursive: true });
   const c = await readConfig();
-  if (!process.env.BRESUTO_VAULT) await writeConfig({ ...c, lastFolder: dir });
+  if (!process.env.BURESUTO_VAULT) await writeConfig({ ...c, lastFolder: dir });
   return dir;
 }
 
@@ -106,7 +110,7 @@ function startWatch(): void {
   });
 }
 
-// ---------- URL の題(通信が必要。結果は .bresuto/ にキャッシュ) ----------
+// ---------- URL の題(通信が必要。結果は .buresuto/ にキャッシュ) ----------
 const URL_CACHE = "url-cache.json";
 let urlCache: Record<string, { title: string; at: string }> | null = null;
 async function urlTitle(url: string): Promise<string | null> {
@@ -123,7 +127,7 @@ async function urlTitle(url: string): Promise<string | null> {
   try {
     const ctl = new AbortController();
     const t = setTimeout(() => ctl.abort(), 6000);
-    const res = await net.fetch(url, { signal: ctl.signal, headers: { "User-Agent": "Mozilla/5.0 bresuto" } });
+    const res = await net.fetch(url, { signal: ctl.signal, headers: { "User-Agent": "Mozilla/5.0 buresuto" } });
     clearTimeout(t);
     if (!res.ok || !(res.headers.get("content-type") ?? "").includes("html")) return null;
     const html = (await res.text()).slice(0, 300_000);
@@ -153,7 +157,7 @@ function registerIpc(): void {
   ipcMain.handle("config:set", async (_e, patch: Config) => writeConfig({ ...(await readConfig()), ...patch }));
 
   ipcMain.handle("vault:initial", async () => {
-    const forced = process.env.BRESUTO_VAULT;
+    const forced = process.env.BURESUTO_VAULT;
     if (forced) return openVault(forced);
     const c = await readConfig();
     if (c.lastFolder && existsSync(c.lastFolder)) return openVault(c.lastFolder);
@@ -172,7 +176,7 @@ function registerIpc(): void {
   ipcMain.handle("vault:writeApp", (_e, name: string, content: string) => needIO().writeAppFile(name, content));
   ipcMain.handle("vault:saveAsset", (_e, ext: string, data: Uint8Array) => needIO().saveAsset(ext, data));
   ipcMain.handle("export:save", async (_e, name: string, label: string, exts: string[], data: string | Uint8Array) => {
-    const forced = process.env.BRESUTO_EXPORT_DIR; // 試験: 窓を出さず、この場所へ書く
+    const forced = process.env.BURESUTO_EXPORT_DIR; // 試験: 窓を出さず、この場所へ書く
     let file: string;
     if (forced) file = path.join(forced, path.basename(name));
     else {
@@ -239,12 +243,12 @@ function registerIpc(): void {
   });
   ipcMain.handle("paper:pickFiles", async () => {
     // 試験では選ぶ窓を出さず、決めたファイルを使う
-    if (process.env.BRESUTO_PICK_FILES) return JSON.parse(process.env.BRESUTO_PICK_FILES) as string[];
+    if (process.env.BURESUTO_PICK_FILES) return JSON.parse(process.env.BURESUTO_PICK_FILES) as string[];
     const r = await dialog.showOpenDialog(win!, { properties: ["openFile", "multiSelections"], filters: [{ name: "PDF・画像", extensions: ["pdf", "jpg", "jpeg", "png", "tif", "tiff", "webp"] }] });
     return r.canceled ? [] : r.filePaths;
   });
   ipcMain.handle("paper:export", async () => {
-    if (process.env.BRESUTO_EXPORT_DIR) return { dir: process.env.BRESUTO_EXPORT_DIR, n: await needPaper().exportTo(path.join(process.env.BRESUTO_EXPORT_DIR, "紙PKM")) };
+    if (process.env.BURESUTO_EXPORT_DIR) return { dir: process.env.BURESUTO_EXPORT_DIR, n: await needPaper().exportTo(path.join(process.env.BURESUTO_EXPORT_DIR, "紙PKM")) };
     const memo = path.join(app.getPath("userData"), "last-export-dir.txt");
     const last = await fs.readFile(memo, "utf8").then((t) => t.trim()).catch(() => "");
     const r = await dialog.showOpenDialog(win!, { title: "紙PKM の書き出し先", properties: ["openDirectory", "createDirectory"], ...(last && existsSync(last) ? { defaultPath: last } : {}) });
@@ -255,8 +259,8 @@ function registerIpc(): void {
   });
   ipcMain.handle("url:title", (_e, url: string) => urlTitle(url));
   // 共有ボード(2026-11-28): このPCで中継を始める・終える
-  // スマホ(BRESUTO のスマホ用アプリ。USB)。2026-11-28
-  ipcMain.handle("phone:devices", () => (process.env.BRESUTO_TEST ? [] : Phone.listDevices())); // 試験では、本物のスマホに触らない
+  // スマホ(BURESUTO のスマホ用アプリ。USB)。2026-11-28
+  ipcMain.handle("phone:devices", () => (process.env.BURESUTO_TEST ? [] : Phone.listDevices())); // 試験では、本物のスマホに触らない
   ipcMain.handle("phone:install", () => Phone.install(Phone.apkPath(path.join(__dirname, "../.."))));
   ipcMain.handle("phone:pull", () => Phone.pullInbox());
   ipcMain.handle("phone:mark", (_e, names: string[]) => Phone.markInbox(names));
@@ -292,7 +296,7 @@ function createWindow(): void {
   win = new BrowserWindow({
     width: 1280,
     height: 820,
-    title: "BRESUTO",
+    title: "BURESUTO",
     icon: path.join(__dirname, "../../assets/icon.png"),
     backgroundColor: "#1e1e1e",
     show: false,
@@ -303,7 +307,7 @@ function createWindow(): void {
   w0.once("ready-to-show", () => {
     w0.maximize();
     w0.show();
-    (globalThis as { __bresutoMaximizeCalled?: boolean }).__bresutoMaximizeCalled = true; // 試験用(xvfb には窓の管理が無く、最大化そのものは確かめられない)
+    (globalThis as { __buresutoMaximizeCalled?: boolean }).__buresutoMaximizeCalled = true; // 試験用(xvfb には窓の管理が無く、最大化そのものは確かめられない)
   });
   Menu.setApplicationMenu(null);
   win.loadFile(path.join(__dirname, "../renderer/index.html"));
@@ -329,7 +333,7 @@ function createWindow(): void {
     });
     win!.webContents.send("app:flush");
   });
-  if (process.env.BRESUTO_DEVTOOLS) win.webContents.openDevTools();
+  if (process.env.BURESUTO_DEVTOOLS) win.webContents.openDevTools();
 }
 
 app.whenReady().then(() => {
@@ -348,9 +352,9 @@ app.whenReady().then(() => {
 
 // ---------- 自動更新(2026-11-28 利用者「知らせて、押すと入れ替える」) ----------
 // 配布したアプリ(AppImage・Windows の .exe)だけ。GitHub Releases に新しい版があれば裏で落とし、終わったら知らせる。
-// 作業フォルダから動かしているとき(bresuto コマンド・試験)は何もしない。Mac は署名が無いので自動では入れ替えられない
+// 作業フォルダから動かしているとき(buresuto コマンド・試験)は何もしない。Mac は署名が無いので自動では入れ替えられない
 async function checkUpdates(): Promise<void> {
-  if (!app.isPackaged || process.env.BRESUTO_TEST || process.platform === "darwin") return;
+  if (!app.isPackaged || process.env.BURESUTO_TEST || process.platform === "darwin") return;
   try {
     const { autoUpdater } = await import("electron-updater");
     autoUpdater.autoDownload = true;
@@ -362,9 +366,9 @@ async function checkUpdates(): Promise<void> {
         buttons: ["今すぐ入れ替える(再起動)", "あとで(閉じたときに入れ替える)"],
         defaultId: 0,
         cancelId: 1,
-        title: "BRESUTO",
+        title: "BURESUTO",
         message: `新しい版 ${info.version} を用意しました`,
-        detail: "入れ替えると、BRESUTO が一度閉じて開き直します。書いていたものは保存されています。",
+        detail: "入れ替えると、BURESUTO が一度閉じて開き直します。書いていたものは保存されています。",
       });
       if (r.response === 0) autoUpdater.quitAndInstall();
     });

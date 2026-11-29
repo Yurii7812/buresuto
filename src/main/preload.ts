@@ -62,5 +62,5 @@ const api = {
     }),
 };
 
-contextBridge.exposeInMainWorld("bresuto", api);
-export type BresutoApi = typeof api;
+contextBridge.exposeInMainWorld("buresuto", api);
+export type BuresutoApi = typeof api;

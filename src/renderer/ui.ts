@@ -1,12 +1,12 @@
 // 画面の小さな部品: 要素の作成・知らせ・右クリックのメニュー
-import type { BresutoApi } from "../main/preload";
+import type { BuresutoApi } from "../main/preload";
 
 declare global {
   interface Window {
-    bresuto: BresutoApi;
+    buresuto: BuresutoApi;
   }
 }
-export const api = (): BresutoApi => window.bresuto;
+export const api = (): BuresutoApi => window.buresuto;
 
 export function h<K extends keyof HTMLElementTagNameMap>(
   tag: K,

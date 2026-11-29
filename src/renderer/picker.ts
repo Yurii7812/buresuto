@@ -22,14 +22,14 @@ function snippet(body: string, q: string): string {
 }
 
 // 最近の検索(2026-11-27 利用者「Ctrl+F で最近の検索が出るように」): 開いた物と、そのときの言葉。この PC の中だけに覚える
-const RECENT_KEY = "bresuto.recentSearch";
+const RECENT_KEY = "buresuto.recentSearch";
 interface Recent {
   q: string;
   id: string;
 }
 function loadRecent(): Recent[] {
   try {
-    const a = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]");
+    const a = JSON.parse(localStorage.getItem(RECENT_KEY) ?? localStorage.getItem("bresuto.recentSearch") ?? "[]");
     return Array.isArray(a) ? a.filter((r) => r && typeof r.id === "string").slice(0, 20) : [];
   } catch {
     return [];

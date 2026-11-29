@@ -82,7 +82,7 @@ export class ShareServer {
     const lan = lanAddress();
     const info: ShareInfo = { invite: null, lanInvite: lan ? `http://${lan}:${port}/#${this.code}` : null, local: `ws://127.0.0.1:${port}/ws`, code: this.code };
     try {
-      if (process.env.BRESUTO_TEST) throw new Error("試験ではトンネルを開かない");
+      if (process.env.BURESUTO_TEST) throw new Error("試験ではトンネルを開かない");
       info.invite = `${await this.openTunnel(port)}/#${this.code}`;
     } catch (e) {
       info.tunnelError = (e as Error).message;

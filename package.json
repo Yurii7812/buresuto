@@ -1,17 +1,17 @@
 {
-  "name": "bresuto",
-  "productName": "bresuto",
+  "name": "buresuto",
+  "productName": "buresuto",
   "version": "0.3.0",
-  "description": "bresuto(ブレスト。旧 ThinkDraw): ページが一つだけの無限キャンバスで考えを書き散らし、束ねて整理するアプリ",
+  "description": "buresuto(ブレスト。旧 ThinkDraw): ページが一つだけの無限キャンバスで考えを書き散らし、束ねて整理するアプリ",
   "main": "dist/main/main.js",
-  "desktopName": "bresuto.desktop",
+  "desktopName": "buresuto.desktop",
   "private": true,
   "scripts": {
     "build": "node build.mjs",
     "start": "node build.mjs && electron .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:e2e": "node build.mjs && xvfb-run -a env BRESUTO_HEADLESS=1 nice playwright test",
+    "test:e2e": "node build.mjs && xvfb-run -a env BURESUTO_HEADLESS=1 nice playwright test",
     "booklet": "sh booklet/make.sh",
     "dist": "node build.mjs && nice electron-builder --publish never"
   },
@@ -45,11 +45,11 @@
     "name": "Yurii7812",
     "email": "Yurii7812@users.noreply.github.com"
   },
-  "homepage": "https://github.com/Yurii7812/bresuto",
+  "homepage": "https://github.com/Yurii7812/buresuto",
   "build": {
     "appId": "io.github.yurii7812.bresuto",
-    "productName": "BRESUTO",
-    "executableName": "bresuto",
+    "productName": "BURESUTO",
+    "executableName": "buresuto",
     "directories": {
       "output": "release"
     },
@@ -67,17 +67,19 @@
       ],
       "category": "Office",
       "icon": "assets/icon.png",
-      "executableName": "bresuto",
+      "executableName": "buresuto",
+      "syncDesktopName": true,
       "synopsis": "無限キャンバスのブレスト・ノート",
       "desktop": {
         "entry": {
-          "StartupWMClass": "bresuto",
-          "Name": "BRESUTO"
+          "StartupWMClass": "buresuto",
+          "Name": "BURESUTO"
         }
       }
     },
     "deb": {
-      "maintainer": "Yurii7812 <Yurii7812@users.noreply.github.com>"
+      "maintainer": "Yurii7812 <Yurii7812@users.noreply.github.com>",
+      "fpm": ["--replaces", "bresuto", "--conflicts", "bresuto"]
     },
     "win": {
       "target": [
@@ -88,7 +90,7 @@
     "nsis": {
       "oneClick": true,
       "perMachine": false,
-      "shortcutName": "BRESUTO"
+      "shortcutName": "BURESUTO"
     },
     "mac": {
       "target": [
@@ -108,14 +110,14 @@
       {
         "provider": "github",
         "owner": "Yurii7812",
-        "repo": "bresuto",
+        "repo": "buresuto",
         "releaseType": "release"
       }
     ],
     "extraResources": [
       {
-        "from": "downloads/BRESUTO-memo.apk",
-        "to": "BRESUTO-memo.apk"
+        "from": "downloads/BURESUTO-memo.apk",
+        "to": "BURESUTO-memo.apk"
       }
     ]
   }
