@@ -81,6 +81,7 @@ const CROSS = 25; // 交わっている線どうしを離す強さ
 const THRU = 0.5; // 線の上の文字を離す強さ
 const VERT = 1.8; // 縦は離れて感じる(縦に詰まらせない)
 const ANCHOR = 0.05; // 最初の形へ戻す強さ
+const BEND = 0.45; // 孫から先の伸びる向きを、縦へ寄せる割合
 
 /**
  * 線のつながりから、最初の形を作る(2026-11-30。利用者のボード「ブレストのメリット・用途」で、
@@ -143,29 +144,35 @@ function structureSeed(movable: Box[], E: [string, string][], gap: number, freeG
     const r0 = C(box.get(root)!);
     const rk = kids.get(root)!;
     if (rk.length) {
-      // 真ん中の子の輪: 今の向きの順に、大きさに合わせて角度を分ける。半径は全員が並べる長さから
+      // 真ん中の子の輪(2026-11-30「広すぎ」で作り直し): 横長の楕円(縦は横の K 倍。文字は横に長いので)。
+      // 内と外の 2 段に交互に置く形も試したが、外の段への線が内の段の文字の上を通るのでやめた
+      const K = 0.6;
+      const f = (a: number) => Math.sqrt(Math.sin(a) ** 2 + (K * Math.cos(a)) ** 2) || 1e-3; // 楕円の、その向きでの長さの伸び
       const first = C(box.get(rk[0])!);
       const start = Math.atan2(first.y - r0.y, first.x - r0.x);
-      const want = (k: string, a: number) => tangent(box.get(k)!, a) + freeGap + Math.sqrt(desc.get(k)!) * gap;
+      const need = (k: string, a: number) => tangent(box.get(k)!, a) + freeGap * 0.7 + Math.sqrt(desc.get(k)!) * gap * 0.3;
       let angles = rk.map((_, i) => start + (i * Math.PI * 2) / rk.length);
-      for (let pass = 0; pass < 3; pass++) {
-        const sizes = rk.map((k, i) => want(k, angles[i]));
-        const tot = sizes.reduce((t, x) => t + x, 0);
-        let a = start - (sizes[0] / tot) * Math.PI;
-        angles = sizes.map((sz) => {
-          const da = (sz / tot) * Math.PI * 2;
+      let R = 0;
+      for (let pass = 0; pass < 4; pass++) {
+        const w = rk.map((k, i) => need(k, angles[i]) / f(angles[i])); // 角度に直した広さ(R をかける前)
+        const tot = w.reduce((t, x) => t + x, 0);
+        R = tot / (Math.PI * 2);
+        let a = start - (w[0] / tot) * Math.PI;
+        angles = w.map((x) => {
+          const da = (x / tot) * Math.PI * 2;
           const mid = a + da / 2;
           a += da;
           return mid;
         });
       }
-      const tot = rk.reduce((t, k, i) => t + want(k, angles[i]), 0);
-      const step = Math.max(...rk.map((k, i) => radial(box.get(root)!, angles[i]) + radial(box.get(k)!, angles[i]))) + gap * 1.6;
-      const R1 = Math.max(step, tot / (Math.PI * 2));
+      const hub = box.get(root)!;
       rk.forEach((k, i) => {
-        const a = angles[i] + (hash(k + seed) - 0.5) * 0.15 * jitter;
-        const r = Math.max(R1 * jit(k), radial(box.get(root)!, a) + radial(box.get(k)!, a) + gap * 1.6);
-        out.set(k, { x: Math.cos(a) * r, y: Math.sin(a) * r });
+        const a = angles[i] + (hash(k + seed) - 0.5) * 0.1 * jitter;
+        const n = box.get(k)!;
+        // 真ん中から gap×1.6 は離す
+        let r = Math.max(R, (radial(hub, a) + radial(n, a) + gap * 1.6) / Math.max(0.35, Math.hypot(Math.cos(a), K * Math.sin(a))));
+        r *= jit(k);
+        out.set(k, { x: Math.cos(a) * r, y: K * Math.sin(a) * r });
       });
       // 孫から先: 親の外側の向きに、扇形に広げる
       const queue = [...rk];
@@ -174,9 +181,12 @@ function structureSeed(movable: Box[], E: [string, string][], gap: number, freeG
         const ks = kids.get(v)!;
         if (!ks.length) continue;
         const pv = out.get(v)!, pp = out.get(parent.get(v)!)!;
-        const out0 = Math.atan2(pv.y - pp.y, pv.x - pp.x);
+        // 外側の向き。少し縦に寄せる(文字は横に長いので、横に伸ばすとすぐ広くなる)
+        const raw = Math.atan2(pv.y - pp.y, pv.x - pp.x);
+        const vert = raw >= 0 ? Math.PI / 2 : -Math.PI / 2;
+        const out0 = raw + (vert - raw) * BEND;
         let L = Math.max(...ks.map((k) => radial(box.get(v)!, out0) + radial(box.get(k)!, out0))) + gap * 1.6;
-        const widths = ks.map((k) => tangent(box.get(k)!, out0) + freeGap + Math.sqrt(desc.get(k)!) * gap * 0.6);
+        const widths = ks.map((k) => tangent(box.get(k)!, out0) + freeGap * 0.8 + Math.sqrt(desc.get(k)!) * gap * 0.3);
         const sum = widths.reduce((t, x) => t + x, 0);
         L = Math.max(L, sum / (Math.PI * 0.9)); // 扇は 160° まで
         let a = out0 - sum / L / 2;
@@ -406,10 +416,11 @@ export function tidyLayout(movableIn: TidyItem[], fixedIn: TidyItem[], links: [s
       for (const o of all) {
         if (o.id === m.id || (mov.has(o.id) && o.id < m.id)) continue;
         const A = P.get(m.id)!, B = P.get(o.id)!;
-        const r = rectGap(A, B), need = 12;
+        const r = rectGap(A, B), ax = r.ax ?? (r.gx > r.gy ? "x" : "y");
+        const need = ax === "y" ? Math.max(18, gap * 0.6) : 12; // 縦に並ぶ物は、行がくっついて見えないように広めに
         if (r.d >= need) continue;
         moved = true;
-        const ca = C(A), cb = C(B), ax = r.ax ?? (r.gx > r.gy ? "x" : "y");
+        const ca = C(A), cb = C(B);
         const push = (need - r.d) / 2 + 0.5;
         const sa = mov.has(B.id) ? 1 : 2, sb = mov.has(B.id) ? 1 : 0;
         if (ax === "x") {
