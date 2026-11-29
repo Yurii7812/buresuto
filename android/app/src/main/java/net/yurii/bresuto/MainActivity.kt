@@ -35,13 +35,13 @@ class MainActivity : Activity() {
     private val inbox: File get() = File(root, "inbox").also { it.mkdirs() }
     private val trash: File get() = File(root, "trash").also { it.mkdirs() }   // スマホのごみ箱（消した写真・録音。戻せる）
     private var scanMode = "card"
-    private var pendingTask = ""   // タスクの知らせから開いたとき、そのタスクの id
     private fun js(code: String) = runOnUiThread { web.evaluateJavascript(code, null) }
     private fun safe(name: String): Boolean = Regex("^[A-Za-z0-9][A-Za-z0-9._-]*$").matches(name) && !name.contains("..")
 
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        clearOldTaskAlarms(this)
         // PC のノート・メモ帳の最後のページは、スマホには映さない（前の版が置いたものは、消す）。時系列記録の種類（kinds.json。名前だけ）は、同期するので消さない
         for (n in listOf("notes.json", "pmemo.json", "pc_memos.json")) File(root, n).delete()
         web = WebView(this)
@@ -180,10 +180,8 @@ class MainActivity : Activity() {
         Alarm.stopRinging(this)
         val prompt = Alarm.takePrompt(this) || intent?.getBooleanExtra(Alarm.EXTRA_PROMPT, false) == true
         intent?.removeExtra(Alarm.EXTRA_PROMPT)
-        // タスクの期限の知らせから来たときは、タスクのタブを開く
-        intent?.getStringExtra(TaskAlarm.EXTRA_TASK)?.let { pendingTask = it; intent?.removeExtra(TaskAlarm.EXTRA_TASK) }
         // 戻ってきたら、今日のものを開く（通知から来たときは、メモ帳の入力まで）
-        web.evaluateJavascript(if (pendingTask.isNotEmpty()) "window.openTask&&window.openTask()" else if (prompt) "window.openPrompt&&window.openPrompt()" else "window.resumeToday&&window.resumeToday()", null)
+        web.evaluateJavascript(if (prompt) "window.openPrompt&&window.openPrompt()" else "window.resumeToday&&window.resumeToday()", null)
     }
 
     // 画面（JS）から呼ぶ道具。名前は、英数字・ . _ - だけ
@@ -228,9 +226,6 @@ class MainActivity : Activity() {
         @JavascriptInterface fun recStop() { RecService.stop(this@MainActivity) }
         @JavascriptInterface fun recState(): String = RecService.state()
         // 定期の通知（アラーム）
-        // タスクの期限の知らせ(2026-11-28): 知らせるタスクの一覧 [{id, text, at}] を渡すと、全部を組み直す
-        @JavascriptInterface fun taskAlarms(json: String) { TaskAlarm.set(this@MainActivity, json) }
-        @JavascriptInterface fun takeTask(): String { val t = pendingTask; pendingTask = ""; return t }
         @JavascriptInterface fun alarmGet(): String = Alarm.toJson(this@MainActivity)
         @JavascriptInterface fun alarmSet(json: String): String {
             val o = JSONObject(json)

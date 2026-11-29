@@ -241,7 +241,7 @@ main{flex:1;min-height:0;display:flex;flex-direction:column;position:relative}
     <div class="seg"><button class="chip on" data-tf="open">まだ</button><button class="chip" data-tf="done">済み</button><span class="grow"></span></div>
     <div id="task-hint"></div>
     <div class="list" id="task-list"></div>
-    <div class="taskopts"><label>📅 <input type="date" id="task-due" aria-label="期限の日"></label><input type="time" id="task-time" aria-label="知らせる時刻" value="09:00"><select id="task-rep" aria-label="繰り返し"><option value="">繰り返さない</option><option value="daily">毎日</option><option value="weekly">毎週</option><option value="monthly">毎月</option></select><label><input type="checkbox" id="task-notify" checked> 🔔 知らせる</label></div>
+    <div class="taskopts"><label>📅 <input type="date" id="task-due" aria-label="期限の日"></label><select id="task-rep" aria-label="繰り返し"><option value="">繰り返さない</option><option value="daily">毎日</option><option value="weekly">毎週</option><option value="monthly">毎月</option></select></div>
     <div class="compose"><textarea id="task-in" rows="1" placeholder="やること"></textarea><button class="send" id="task-send" aria-label="追加">⬆️</button></div>
   </section>
   <section class="pane" id="p-rec">
@@ -460,22 +460,22 @@ function taskModel() {
 function taskMeta(t) {
   const late = !t.done && t.due && t.due < today();
   const rep = { daily: '毎日', weekly: '毎週', monthly: '毎月' }[t.repeat] || '';
-  const bits = [t.due ? `📅 ${t.due}${t.notify && t.time ? ' ' + t.time : ''}` : '', rep ? `🔁 ${rep}` : '', t.notify && t.due ? '🔔' : ''].filter(Boolean).join('　');
+  const bits = [t.due ? `📅 ${t.due}` : '', rep ? `🔁 ${rep}` : ''].filter(Boolean).join('　');
   return bits ? `<span class="meta${late ? ' late' : ''}">${esc(bits)}${late ? '　期限を過ぎています' : ''}</span>` : '';
 }
 function drawTask() {
   const all = taskModel(), list = all.filter(t => (taskFilter === 'done') === t.done).sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') || (a.at || '').localeCompare(b.at || ''));
   $$('[data-tf]').forEach(b => b.classList.toggle('on', b.dataset.tf === taskFilter));
   $('#task-list').innerHTML = list.length ? list.map(t => `<div class="task${t.done ? ' done' : ''}" data-id="${esc(t.id)}"><input type="checkbox"${t.done ? ' checked disabled' : ''} aria-label="済み"><div class="t">${esc(t.text)}${taskMeta(t)}</div><span class="st ${imported.has(t.name) ? 'sent' : ''}">${imported.has(t.name) ? '✔ PC' : '未送信'}</span></div>`).join('')
-    : `<div class="none">${taskFilter === 'done' ? '済んだタスクはまだありません' : 'やることを下の欄に書いてください。<br>期限・繰り返し・知らせるかは、その上で選べます。<br>長押しで消せます。'}</div>`;
+    : `<div class="none">${taskFilter === 'done' ? '済んだタスクはまだありません' : 'やることを下の欄に書いてください。<br>期限の日付と繰り返しは、その上で選べます。<br>長押しで消せます。'}</div>`;
   $('#task-hint').innerHTML = hintFor(all.filter(t => t.done).flatMap(t => [t.name, ...t.doneNames]), 'task');
 }
 $$('[data-tf]').forEach(b => b.onclick = () => { taskFilter = b.dataset.tf; drawTask(); });
 function sendTask() {
   const el = $('#task-in'), text = el.value.trim(); if (!text) return;
-  const due = $('#task-due').value || '', time = $('#task-time').value || '09:00', repeat = $('#task-rep').value || '';
-  save('task-' + rid() + '.json', { type: 'task', id: rid(), at: nowAt(), text, due, time, repeat: due ? repeat : '', notify: !!(due && $('#task-notify').checked) });
-  el.value = ''; el.style.height = ''; $('#task-rep').value = ''; $('#task-due').value = ''; load(); scheduleTasks(); drawTask(); el.focus();
+  const due = $('#task-due').value || '', repeat = $('#task-rep').value || '';
+  save('task-' + rid() + '.json', { type: 'task', id: rid(), at: nowAt(), text, due, repeat: due ? repeat : '' });
+  el.value = ''; el.style.height = ''; $('#task-rep').value = ''; $('#task-due').value = ''; load(); drawTask(); el.focus();
 }
 $('#task-send').onclick = sendTask;
 $('#task-in').addEventListener('input', () => { const el = $('#task-in'); el.style.height = 'auto'; el.style.height = Math.min(el.scrollHeight, 160) + 'px'; });
@@ -484,7 +484,7 @@ $('#task-list').addEventListener('change', e => {
   const row = e.target.closest('.task'); if (!row || !e.target.checked) return;
   const t = taskModel().find(x => x.id === row.dataset.id); if (!t) return;
   save('taskdone-' + rid() + '.json', { type: 'taskdone', id: t.id, due: t.due || '', at: nowAt() });
-  toast(t.repeat ? `✅ 次は ${nextDue(t.due, t.repeat)}` : '✅ 済み'); load(); scheduleTasks(); drawTask();
+  toast(t.repeat ? `✅ 次は ${nextDue(t.due, t.repeat)}` : '✅ 済み'); load(); drawTask();
 });
 let taskHold = null;
 $('#task-list').addEventListener('pointerdown', e => {
@@ -493,16 +493,10 @@ $('#task-list').addEventListener('pointerdown', e => {
     const t = taskModel().find(x => x.id === row.dataset.id); if (!t) return;
     if (!confirm(`「${t.text}」を消しますか？(ごみ箱へ)`)) return;
     for (const n of [t.name, ...t.doneNames]) Native.toTrash(n);
-    load(); scheduleTasks(); drawTask(); toast('ごみ箱へ移しました');
+    load(); drawTask(); toast('ごみ箱へ移しました');
   }, 600);
 });
 for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) $('#task-list').addEventListener(ev, () => clearTimeout(taskHold));
-// 知らせるタスク(まだ・期限あり・🔔)を、Android に全部渡す(Android が組み直す)
-function scheduleTasks() {
-  if (!Native.taskAlarms) return;
-  const at = t => new Date(`${t.due}T${t.time || '09:00'}:00`).getTime();
-  Native.taskAlarms(JSON.stringify(taskModel().filter(t => !t.done && t.notify && t.due).map(t => ({ id: t.id, text: t.text, at: at(t) })).filter(x => x.at > Date.now())));
-}
 
 // ==== 雑記・日記（チャット）====
 // 吹き出しを長押し → メンション（同じ日は ->(n)、別の日は ->日付(n)）・消す
@@ -1122,7 +1116,6 @@ window.onBack = () => {
 window.reload = () => { load(); draw(); };   // PC につないだあと、Native から呼ぶ
 // アプリに戻ってきたとき: しばらく離れていたら、今日に戻す。通知から来たら、今日の雑記の入力へ
 let lastActive = Date.now();
-window.openTask = () => { lastActive = Date.now(); load(); show('task'); };
 window.resumeToday = () => {
   const away = Date.now() - lastActive > 10 * 60 * 1000; lastActive = Date.now(); load();
   if (away) { memoDay = today(); diaryDay = today(); }
@@ -1131,7 +1124,7 @@ window.resumeToday = () => {
 window.openPrompt = () => { lastActive = Date.now(); for (const id of ['#alarmsheet', '#fmtsheet', '#sheet', '#act', '#trashsheet', '#viewer']) $(id).hidden = true; load(); memoDay = today(); if (tab === 'edit') { clearTimeout(saveTimer); saveNote(); load(); } show('memo'); setTimeout(() => $('#memo-in').focus(), 150); };
 ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, () => { lastActive = Date.now(); }, true));
 document.addEventListener('visibilitychange', () => { if (!document.hidden && tab !== 'edit' && tab !== 'name' && tab !== 'split') { load(); draw(); } });
-load(); scheduleTasks(); show(recState().on ? 'rec' : 'memo');
+load(); show(recState().on ? 'rec' : 'memo');
 })();
 </script>
 </body>
