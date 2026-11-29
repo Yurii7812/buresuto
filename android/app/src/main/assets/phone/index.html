@@ -42,8 +42,6 @@ main{flex:1;min-height:0;display:flex;flex-direction:column;position:relative}
 .task .t{flex:1;min-width:0;word-break:break-word}.task.done .t{color:var(--sub);text-decoration:line-through}
 .task .meta{display:block;font-size:12px;color:var(--sub);margin-top:2px}.task .meta.late{color:var(--red)}
 .task .st{flex:none;font-size:11px;color:var(--sub);padding-top:4px}.task .st.sent{color:var(--ok)}
-.taskopts{flex:none;display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:6px 10px 0;border-top:1px solid var(--line)}
-.taskopts input,.taskopts select{height:36px;border:1px solid var(--line);border-radius:9px;padding:0 6px;font-size:14px;background:var(--bg);color:var(--fg)}
 .none{padding:28px 18px;color:var(--sub);text-align:center;font-size:14px;line-height:1.8}
 .compose{flex:none;display:flex;gap:6px;align-items:flex-end;padding:8px 10px;border-top:1px solid var(--line)}
 .compose textarea{flex:1;min-width:0;min-height:44px;max-height:160px;border:1px solid var(--line);border-radius:14px;padding:10px 12px;font-size:16px;background:var(--bg);resize:none;outline:none}
@@ -238,10 +236,11 @@ main{flex:1;min-height:0;display:flex;flex-direction:column;position:relative}
     <div class="list" id="fl-list"></div>
   </section>
   <section class="pane" id="p-task">
+    <div class="chips" id="task-groups"></div>
+    <div class="datebar"><button class="ib" data-day="-1" data-for="task" aria-label="前の日">◀</button><label class="datebtn"><b id="task-date"></b><input type="date" id="task-pick" aria-label="日付を選ぶ"></label><button class="chip" data-today="task" id="task-today" hidden>今日へ</button><button class="ib" data-day="1" data-for="task" aria-label="次の日">▶</button></div>
     <div class="seg"><button class="chip on" data-tf="open">まだ</button><button class="chip" data-tf="done">済み</button><span class="grow"></span></div>
     <div id="task-hint"></div>
     <div class="list" id="task-list"></div>
-    <div class="taskopts"><label>📅 <input type="date" id="task-due" aria-label="期限の日"></label></div>
     <div class="compose"><textarea id="task-in" rows="1" placeholder="やること"></textarea><button class="send" id="task-send" aria-label="追加">⬆️</button></div>
   </section>
   <section class="pane" id="p-rec">
@@ -401,12 +400,12 @@ $('#fe-del').onclick = () => { presets.list = presets.list.filter(x => x.name !=
 $('#fmt-x').onclick = () => { $('#fmtsheet').hidden = true; };
 
 // ---- タブ
-let tab = 'memo', memoDay = today(), diaryDay = today(), kind = Native.pref('kind') || '日記', editing = null;
+const days = { memo: today(), diary: today(), task: today() };
+let tab = 'memo', kind = Native.pref('kind') || '日記', editing = null;
 const TITLES = { memo: '雑記', diary: '日記', notes: 'ノート', paper: '紙', edit: 'ノート', name: '紙に名前を付ける', split: '見開きを分ける', rec: '録音', files: '写真・ファイル', task: 'タスク' };
 const FULL = new Set(['edit', 'name', 'split']);   // 下のタブを隠す画面
 function show(t) {
-  if (t === 'memo' && tab !== 'memo') memoDay = today();    // 雑記・日記は、いつも今日を開く（日付を選ぶと、その日を開く）
-  if (t === 'diary' && tab !== 'diary') diaryDay = today();
+  if (tab !== t && Object.hasOwn(days, t)) days[t] = today();
   tab = t; $$('.pane').forEach(p => { if (p.parentElement.tagName === 'MAIN') p.classList.toggle('on', p.id === 'p-' + t); });
   const tb = t === 'edit' ? 'notes' : t === 'name' || t === 'split' ? 'paper' : t;
   $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === tb));
@@ -415,8 +414,14 @@ function show(t) {
   draw();
 }
 $$('.tabs button').forEach(b => b.onclick = () => show(b.dataset.t));
-for (const k of ['memo', 'diary']) {
-  $('#' + k + '-pick').addEventListener('change', e => { const v = e.target.value; if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return; if (k === 'memo') memoDay = v; else diaryDay = v; draw(); });
+for (const k of Object.keys(days)) {
+  $('#' + k + '-pick').addEventListener('change', e => { const v = e.target.value; if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return; days[k] = v; draw(); });
+}
+function drawDate(k) {
+  const day = days[k], isToday = day === today();
+  $('#' + k + '-date').textContent = `${day}（${wd(day)}）${isToday ? '　今日' : ''}`;
+  $('#' + k + '-pick').value = day;
+  $('#' + k + '-today').hidden = isToday;
 }
 $('#b-stamp').classList.toggle('on', showStamp);
 let fmtHold = null, fmtLong = false;
@@ -443,7 +448,30 @@ function draw() {
 
 // ==== タスク(2026-11-28 BURESUTO) ====
 // 受信箱に task-*.json(作る)と taskdone-*.json(済み。旧版で記録した繰り返しの履歴だけ、その回の期限を持つ)を書く。PC で済んだ物は、PC が tasks_done.json で返す(id だけ)
-let taskFilter = 'open';
+let taskFilter = 'open', taskGroup = Native.pref('taskGroup') || '';
+const taskGroups = () => [...new Set([...jget('taskGroups', []), ...items.filter(i => i.d.type === 'task').map(i => i.d.group)].filter(name => typeof name === 'string' && name))];
+function selectTaskGroup(name) {
+  taskGroup = name;
+  Native.setPref('taskGroup', name);
+  drawTask();
+}
+function drawTaskGroups() {
+  const groups = taskGroups();
+  if (taskGroup && !groups.includes(taskGroup)) taskGroup = '';
+  $('#task-groups').innerHTML = ['', ...groups].map(name =>
+    `<button class="chip${name === taskGroup ? ' on' : ''}" data-task-group="${esc(name)}" aria-pressed="${name === taskGroup}">${esc(name || 'すべて')}</button>`
+  ).join('') + '<button class="chip" id="task-group-add" aria-label="タスクのグループを作る">＋</button>';
+}
+$('#task-groups').onclick = e => {
+  const group = e.target.closest('[data-task-group]');
+  if (group) { selectTaskGroup(group.dataset.taskGroup); return; }
+  if (!e.target.closest('#task-group-add')) return;
+  const name = (prompt('新しいタスクグループの名前') || '').trim();
+  if (!name) return;
+  if (name === 'すべて' || name === 'グループなし') return toast('別のグループ名を入力してください');
+  Native.setPref('taskGroups', JSON.stringify([...new Set([...taskGroups(), name])]));
+  selectTaskGroup(name);
+};
 const addMonth = d => { const t = new Date(d + 'T12:00:00'); t.setMonth(t.getMonth() + 1); return `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`; };
 const nextDue = (due, rep) => rep === 'daily' ? shiftDay(due, 1) : rep === 'weekly' ? shiftDay(due, 7) : rep === 'monthly' ? addMonth(due) : due;
 function taskModel() {
@@ -457,23 +485,31 @@ function taskModel() {
   for (const id of pcDone) { const t = by.get(id); if (t) t.done = true; }
   return list;
 }
+function tasksForDay() {
+  return taskModel().filter(t => (t.due || String(t.at || '').slice(0, 10)) === days.task && (!taskGroup || t.group === taskGroup));
+}
 function taskMeta(t) {
   const late = !t.done && t.due && t.due < today();
-  return t.due ? `<span class="meta${late ? ' late' : ''}">📅 ${esc(t.due)}${late ? '　期限を過ぎています' : ''}</span>` : '';
+  const parts = [!taskGroup && t.group, late && '期限を過ぎています'].filter(Boolean);
+  return parts.length ? `<span class="meta${late ? ' late' : ''}">${esc(parts.join('　'))}</span>` : '';
 }
 function drawTask() {
-  const all = taskModel(), list = all.filter(t => (taskFilter === 'done') === t.done).sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') || (a.at || '').localeCompare(b.at || ''));
+  drawDate('task');
+  drawTaskGroups();
+  const all = tasksForDay();
+  const list = all.filter(t => (taskFilter === 'done') === t.done).sort((a, b) => (a.at || '').localeCompare(b.at || ''));
   $$('[data-tf]').forEach(b => b.classList.toggle('on', b.dataset.tf === taskFilter));
   $('#task-list').innerHTML = list.length ? list.map(t => `<div class="task${t.done ? ' done' : ''}" data-id="${esc(t.id)}"><input type="checkbox"${t.done ? ' checked disabled' : ''} aria-label="済み"><div class="t">${esc(t.text)}${taskMeta(t)}</div><span class="st ${imported.has(t.name) ? 'sent' : ''}">${imported.has(t.name) ? '✔ PC' : '未送信'}</span></div>`).join('')
-    : `<div class="none">${taskFilter === 'done' ? '済んだタスクはまだありません' : 'やることを下の欄に書いてください。<br>期限の日付は、その上で選べます。<br>長押しで消せます。'}</div>`;
+    : `<div class="none">${taskFilter === 'done' ? '済んだタスクはまだありません' : 'やることを下の欄に書いてください。<br>上で選んだ日付に追加されます。'}</div>`;
   $('#task-hint').innerHTML = hintFor(all.filter(t => t.done).flatMap(t => [t.name, ...t.doneNames]), 'task');
 }
 $$('[data-tf]').forEach(b => b.onclick = () => { taskFilter = b.dataset.tf; drawTask(); });
 function sendTask() {
   const el = $('#task-in'), text = el.value.trim(); if (!text) return;
-  const due = $('#task-due').value || '';
-  save('task-' + rid() + '.json', { type: 'task', id: rid(), at: nowAt(), text, due });
-  el.value = ''; el.style.height = ''; $('#task-due').value = ''; load(); drawTask(); el.focus();
+  const data = { type: 'task', id: rid(), at: nowAt(), text, due: days.task, ...(taskGroup ? { group: taskGroup } : {}) };
+  if (!save('task-' + rid() + '.json', data)) return toast('タスクを保存できませんでした');
+  taskFilter = 'open';
+  el.value = ''; el.style.height = ''; load(); drawTask(); el.focus();
 }
 $('#task-send').onclick = sendTask;
 $('#task-in').addEventListener('input', () => { const el = $('#task-in'); el.style.height = 'auto'; el.style.height = Math.min(el.scrollHeight, 160) + 'px'; });
@@ -489,9 +525,22 @@ $('#task-list').addEventListener('pointerdown', e => {
   const row = e.target.closest('.task'); if (!row || e.target.tagName === 'INPUT') return;
   taskHold = setTimeout(() => {
     const t = taskModel().find(x => x.id === row.dataset.id); if (!t) return;
-    if (!confirm(`「${t.text}」を消しますか？(ごみ箱へ)`)) return;
-    for (const n of [t.name, ...t.doneNames]) Native.toTrash(n);
-    load(); drawTask(); toast('ごみ箱へ移しました');
+    actions(t.text, [
+      ['グループを変更', () => {
+        const item = items.find(i => i.name === t.name);
+        const groups = ['', ...taskGroups()].filter(name => name !== (t.group || ''));
+        if (!item || !groups.length) return toast('上の ＋ でタスクグループを作れます');
+        actions('移動先のグループ', groups.map(name => [name || 'グループなし', () => {
+          if (!save(item.name, { ...item.d, group: name })) return toast('グループを変更できませんでした');
+          load(); drawTask(); toast(name ? `「${name}」に移しました` : 'グループを外しました');
+        }]));
+      }],
+      ['ごみ箱へ移す', () => {
+        if (!confirm(`「${t.text}」を消しますか？(ごみ箱へ)`)) return;
+        for (const n of [t.name, ...t.doneNames]) Native.toTrash(n);
+        load(); drawTask(); toast('ごみ箱へ移しました');
+      }, true],
+    ]);
   }, 600);
 });
 for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) $('#task-list').addEventListener(ev, () => clearTimeout(taskHold));
@@ -505,21 +554,21 @@ function chatList(sel, hintSel, arr) {
   $(hintSel).innerHTML = hintFor(arr.map(x => x.name), 'chat'); box.scrollTop = box.scrollHeight;
 }
 function drawMemo() {
-  $('#memo-date').textContent = `${memoDay}（${wd(memoDay)}）${memoDay === today() ? '　今日' : ''}`; $('#memo-pick').value = memoDay; $('#memo-today').hidden = memoDay === today();
-  chatList('#memo-list', '#memo-hint', chatItems('memo', memoDay));
+  drawDate('memo');
+  chatList('#memo-list', '#memo-hint', chatItems('memo', days.memo));
 }
 function drawDiary() {
   const used = [...new Set(items.filter(i => i.d.type === 'diary').map(i => i.d.kind))], kinds = ['日記', ...new Set([...kindsPc.filter(k => k !== '日記' && k !== 'メモ帳'), ...used.filter(k => k && k !== '日記')])];
   $('#kinds').innerHTML = kinds.map(k => `<button class="chip${k === kind ? ' on' : ''}" data-kind="${esc(k)}">${k === '日記' ? '📔 ' : ''}${esc(k)}</button>`).join('') + '<button class="chip" id="kind-add">＋</button>';
-  $('#diary-date').textContent = `${diaryDay}（${wd(diaryDay)}）${diaryDay === today() ? '　今日' : ''}`; $('#diary-pick').value = diaryDay; $('#diary-today').hidden = diaryDay === today();
-  chatList('#diary-list', '#diary-hint', chatItems('diary', diaryDay, kind));
+  drawDate('diary');
+  chatList('#diary-list', '#diary-hint', chatItems('diary', days.diary, kind));
 }
 function send(inputSel, make) {
   const el = $(inputSel), text = el.value.replace(/\s+$/, ''); if (!text.trim()) return;
   make(text); el.value = ''; el.style.height = ''; load(); draw();
 }
-const sendMemo = () => send('#memo-in', text => { const at = memoDay === today() ? nowAt() : memoDay + ' ' + nowAt().slice(11); save('memo-' + rid() + '.json', { type: 'memo', at, text }); });
-const sendDiary = () => send('#diary-in', text => { const at = diaryDay === today() ? nowAt() : diaryDay + ' ' + nowAt().slice(11); save('diary-' + rid() + '.json', { type: 'diary', kind, date: diaryDay, at, text }); });
+const sendMemo = () => send('#memo-in', text => { const at = days.memo === today() ? nowAt() : days.memo + ' ' + nowAt().slice(11); save('memo-' + rid() + '.json', { type: 'memo', at, text }); });
+const sendDiary = () => send('#diary-in', text => { const at = days.diary === today() ? nowAt() : days.diary + ' ' + nowAt().slice(11); save('diary-' + rid() + '.json', { type: 'diary', kind, date: days.diary, at, text }); });
 const autoGrow = el => el.addEventListener('input', () => { el.style.height = 'auto'; el.style.height = Math.min(el.scrollHeight, 160) + 'px'; });
 for (const [sel, fn, btn] of [['#memo-in', sendMemo, '#memo-send'], ['#diary-in', sendDiary, '#diary-send']]) {
   const el = $(sel);
@@ -538,7 +587,7 @@ function mention(it) {
     if (!isSent(it)) { it.d.text = String(it.d.text).replace(/\s+$/, '') + ` (${n})`; save(it.name, it.d); }
     else save('mark-' + rid() + '.json', { type: 'mark', kind: k, date: day, at: it.d.at, n, made: nowAt() });
   }
-  const curDay = isMemo ? memoDay : diaryDay, curKind = isMemo ? 'メモ帳' : kind;
+  const curDay = isMemo ? days.memo : days.diary, curKind = isMemo ? 'メモ帳' : kind;
   const ref = day === curDay && k === curKind ? `->(${n})` : `->${day}${k === '日記' ? '' : '-' + k}(${n})`;
   const el = $(isMemo ? '#memo-in' : '#diary-in'); el.focus(); el.setRangeText(ref + ' ', el.selectionStart, el.selectionEnd, 'end'); el.dispatchEvent(new Event('input'));
   load(); draw(); toast(`↪️ ${ref} を入れました`);
@@ -567,10 +616,10 @@ function actions(head, list) {
 $('#act-b').onclick = e => { const b = e.target.closest('[data-ai]'); if (!b) return; $('#act').hidden = true; const f = actions.list[+b.dataset.ai]; if (f) f[1](); };
 $('#act-x').onclick = () => { $('#act').hidden = true; };
 document.addEventListener('click', e => {
-  const d = e.target.closest('[data-day]'); if (d) { const n = +d.dataset.day; if (d.dataset.for === 'memo') memoDay = shiftDay(memoDay, n); else diaryDay = shiftDay(diaryDay, n); draw(); return; }
+  const d = e.target.closest('[data-day]'); if (d) { const k = d.dataset.for; days[k] = shiftDay(days[k], +d.dataset.day); draw(); return; }
   const k = e.target.closest('[data-kind]'); if (k) { kind = k.dataset.kind; Native.setPref('kind', kind); draw(); return; }
   if (e.target.id === 'kind-add') { const name = (prompt && prompt('新しい時系列記録の名前') || '').trim(); if (name && !/[\\/:*?"<>|()（）]/.test(name)) { kind = name; Native.setPref('kind', kind); Native.setPref('myKinds', JSON.stringify([...new Set([...jget('myKinds', []), name])])); syncKinds(); draw(); } return; }
-  const td = e.target.closest('[data-today]'); if (td) { if (td.dataset.today === 'memo') memoDay = today(); else diaryDay = today(); draw(); return; }
+  const td = e.target.closest('[data-today]'); if (td) { days[td.dataset.today] = today(); draw(); return; }
   const c = e.target.closest('[data-clear]'); if (c) { clearImported(c); return; }
 });
 // 取り込み済みを、スマホから消す（消すかどうかは、利用者が決める）
@@ -603,7 +652,7 @@ function clearImported(btn) {
   if (btn.dataset.sure !== '1') { btn.dataset.sure = '1'; btn.textContent = '本当に消す？ もう一度押す'; setTimeout(() => { if (btn.isConnected) { btn.dataset.sure = ''; btn.textContent = '🗑️ スマホから消す'; } }, 4000); return; }
   if (btn.dataset.clear === 'task') {   // タスクは、済んで PC に取り込み済みのものだけ(まだのタスクは消さない)
     let n = 0;
-    for (const t of taskModel().filter(t => t.done)) for (const nm of [t.name, ...t.doneNames]) if (imported.has(nm)) { Native.remove(nm); n++; }
+    for (const t of tasksForDay().filter(t => t.done)) for (const nm of [t.name, ...t.doneNames]) if (imported.has(nm)) { Native.remove(nm); n++; }
     load(); draw(); toast(`🗑️ 済んだタスクを、スマホから消しました`); return;
   }
   const ok = CLEAR[btn.dataset.clear] || (() => false);
@@ -1116,10 +1165,10 @@ window.reload = () => { load(); draw(); };   // PC につないだあと、Nativ
 let lastActive = Date.now();
 window.resumeToday = () => {
   const away = Date.now() - lastActive > 10 * 60 * 1000; lastActive = Date.now(); load();
-  if (away) { memoDay = today(); diaryDay = today(); }
+  if (away) for (const k of Object.keys(days)) days[k] = today();
   draw();
 };
-window.openPrompt = () => { lastActive = Date.now(); for (const id of ['#alarmsheet', '#fmtsheet', '#sheet', '#act', '#trashsheet', '#viewer']) $(id).hidden = true; load(); memoDay = today(); if (tab === 'edit') { clearTimeout(saveTimer); saveNote(); load(); } show('memo'); setTimeout(() => $('#memo-in').focus(), 150); };
+window.openPrompt = () => { lastActive = Date.now(); for (const id of ['#alarmsheet', '#fmtsheet', '#sheet', '#act', '#trashsheet', '#viewer']) $(id).hidden = true; load(); days.memo = today(); if (tab === 'edit') { clearTimeout(saveTimer); saveNote(); load(); } show('memo'); setTimeout(() => $('#memo-in').focus(), 150); };
 ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, () => { lastActive = Date.now(); }, true));
 document.addEventListener('visibilitychange', () => { if (!document.hidden && tab !== 'edit' && tab !== 'name' && tab !== 'split') { load(); draw(); } });
 load(); show(recState().on ? 'rec' : 'memo');
