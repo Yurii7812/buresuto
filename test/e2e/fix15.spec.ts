@@ -655,6 +655,30 @@ test("修正22: 名前順に四角く並べる(上から下へ詰めて列ごと
   await page.keyboard.press("Escape");
 });
 
+test("修正25: 書き出しでは、選んだ物につながる線の青・つながっている文字の点線の枠を写さない(終わったら戻る)", async () => {
+  const r = await page.evaluate(async () => {
+    const { canvas, vault } = (window as any).__app;
+    const a = vault.create({ type: "text", title: "選んだ文", group: canvas.group, x: 300, y: 300 }).id;
+    const b = vault.create({ type: "text", title: "つながっている文", group: canvas.group, x: 520, y: 360 }).id;
+    vault.addLink(a, b);
+    canvas.renderNow();
+    canvas.setSelection([a]);
+    await new Promise((ok) => setTimeout(ok, 100));
+    const count = () => ({ hl: document.querySelectorAll(".edge.hl").length, hot: document.querySelectorAll(".edge-hot .hot-line").length, near: document.querySelectorAll(".node.hl-near").length, sel: document.querySelectorAll(".node.selected").length });
+    const before = count();
+    const p = canvas.capture(1, { ids: [a, b], strokes: [] });
+    await new Promise((ok) => setTimeout(ok, 20));
+    const mid = { ...count(), capturing: document.body.classList.contains("capturing") };
+    await p;
+    return { before, mid, after: count() };
+  });
+  expect(r.before.hl).toBeGreaterThan(0);
+  expect(r.before.near).toBeGreaterThan(0);
+  expect(r.mid.capturing).toBe(true);
+  expect(r.mid).toMatchObject({ hl: 0, hot: 0, near: 0, sel: 0 });
+  expect(r.after).toEqual(r.before);
+});
+
 test("修正18: Backspace は選択を削除せず履歴へ戻り、Delete は削除する", async () => {
   const data = await page.evaluate(() => {
     const a = (window as any).__app;

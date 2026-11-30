@@ -392,6 +392,9 @@ export class Canvas {
     // 選んでいる印は写さない(選び自体は変えない。写している間に次の書き出しを押しても、選んだ物のままに)
     const marked = [...this.el.querySelectorAll<Element>(".selected")];
     for (const el of marked) el.classList.remove("selected");
+    // 選んだ物につながる線の青(上に重ねた写し)と、つながっている文字の点線の枠も写さない
+    this.capturingNow = true;
+    this.applyEmphasis();
     document.body.classList.add("capturing");
     this.world.classList.remove("anim-in", "anim-out");
     if (ids) {
@@ -423,6 +426,8 @@ export class Canvas {
       for (const el of hidden) el.style.visibility = "";
       document.body.classList.remove("capturing");
       for (const el of marked) el.classList.add("selected");
+      this.capturingNow = false;
+      this.applyEmphasis();
       this.setView(saved);
     }
     return out;
@@ -1341,6 +1346,8 @@ export class Canvas {
    */
   private hoverNode: string | null = null;
   private hoverEdge: string | null = null;
+  /** 書き出しで写している間は、選んだ物・カーソルの強調(青い線・点線の枠)を出さない(2026-11-30 利用者) */
+  private capturingNow = false;
   private setHover(node: string | null, edge: string | null): void {
     if (this.hoverNode === node && this.hoverEdge === edge) return;
     this.hoverNode = node;
@@ -1357,7 +1364,7 @@ export class Canvas {
       const hotG = svg("g", { class: "edge-hot", mask: `url(#${this.edgeMask})` });
       for (const g of linesG.querySelectorAll<SVGGElement>(".edge[data-from]")) {
         const f = g.getAttribute("data-from")!, t = g.getAttribute("data-to")!;
-        const on = this.selection.has(f) || this.selection.has(t) || this.edgeSel.has(f + ">" + t) || this.hoverNode === f || this.hoverNode === t || this.hoverEdge === f + ">" + t;
+        const on = !this.capturingNow && (this.selection.has(f) || this.selection.has(t) || this.edgeSel.has(f + ">" + t) || this.hoverNode === f || this.hoverNode === t || this.hoverEdge === f + ">" + t);
         g.classList.toggle("hl", on);
         if (!on) continue;
         near.add(f);
@@ -1376,7 +1383,7 @@ export class Canvas {
       if (hotG.childNodes.length) linesG.after(hotG);
     }
     for (const [id, el] of this.els) {
-      el.classList.toggle("hl-hover", id === this.hoverNode);
+      el.classList.toggle("hl-hover", !this.capturingNow && id === this.hoverNode);
       el.classList.toggle("hl-near", near.has(id) && !this.selection.has(id) && id !== this.hoverNode);
     }
   }
