@@ -74,7 +74,7 @@ const JA = {
   secRecent: "最近の検索",
   arrMenu: "配置",
   arrOrganize: "整理",
-  arrOrganizeTip: "選んだノードの隙間をそろえる(線どうしが重ならない・線が文字の上を通らない・交わるときは立てて交差)",
+  arrOrganizeTip: "選んだノードを整える。木のようにつながっていれば、真ん中から放射状に。線どうしが重ならない・線が文字の上を通らない",
   tidySettings: "整理と配置",
   keysAlone: "キーだけ",
   keysHint: "キーに乗せる(押す)と、ここに説明が出ます。マウスの操作は下の一覧に",

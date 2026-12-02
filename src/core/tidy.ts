@@ -23,6 +23,8 @@ export interface TidyOptions {
   iterations?: number;
   /** false = つながりから形を作らず、今の並びから直す(バックリンクの札など。初めの置き場所を決めてあるとき) */
   structure?: boolean;
+  /** false = 木の形(放射状)を試さない(比べるときの内部用) */
+  tree?: boolean;
 }
 export const TIDY_DEFAULTS: TidyOptions = { gap: 34, freeGap: 34, jitter: 0.3, seed: 1 };
 
@@ -352,6 +354,337 @@ function reduceCrossings(P: Map<string, Box>, movIds: string[], allIds: string[]
   }
 }
 
+/**
+ * 木の形(2026-12-02 利用者「数珠の周辺知識を参考にして整理機能を作って」「放射状にはなっていてほしい」)。
+ * 線のつながりがほぼ木(輪がほとんどない)なら、力で押し合わせずに、真ん中(線でたどって一番多くに届く物)のまわりに
+ * 放射状に並べる。枝ごとに扇形を分け、子は親の扇の中の外側へ。扇が重ならないので線は交わらない。
+ * 真ん中は今の場所のまま。かたまりどうし・選ばなかった物とは、重ならないように離す。
+ * 当てはまらない(網の目・選ばなかった物とつながっている・つながりが 1 本もない)ときは null。
+ */
+function treeLayout(movable: Box[], fixed: Box[], links: [string, string][], o: { gap: number; freeGap: number; jitter: number; seed: number }): Map<string, P2> | null {
+  const B = new Map(movable.map((b) => [b.id, b]));
+  const fixedIds = new Set(fixed.map((b) => b.id));
+  const out = new Map<string, string[]>(movable.map((b) => [b.id, []]));
+  const und = new Map<string, Set<string>>(movable.map((b) => [b.id, new Set()]));
+  for (const [a, b] of links) {
+    if (a === b) continue;
+    const ia = B.has(a), ib = B.has(b);
+    if (ia && ib) {
+      if (und.get(a)!.has(b)) continue;
+      out.get(a)!.push(b);
+      und.get(a)!.add(b);
+      und.get(b)!.add(a);
+    } else if ((ia && fixedIds.has(b)) || (ib && fixedIds.has(a))) return null;
+  }
+  // かたまり
+  const comps: string[][] = [];
+  const seen = new Set<string>();
+  for (const b of movable) {
+    if (seen.has(b.id)) continue;
+    const c: string[] = [], q = [b.id];
+    seen.add(b.id);
+    while (q.length) {
+      const v = q.pop()!;
+      c.push(v);
+      for (const t of und.get(v)!) if (!seen.has(t)) (seen.add(t), q.push(t));
+    }
+    comps.push(c);
+  }
+  if (!comps.some((c) => c.length >= 2)) return null;
+  for (const c of comps) {
+    const e = c.reduce((t, v) => t + und.get(v)!.size, 0) / 2;
+    if (e - (c.length - 1) > Math.max(2, Math.floor(c.length * 0.25))) return null; // 網の目は今までの整理で
+  }
+  const cen = (id: string) => C(B.get(id)!);
+  const jit = (k: string, amt: number) => 1 + o.jitter * amt * (hash(o.seed + "|" + k) * 2 - 1);
+  const G = Math.max(16, o.gap * 0.8); // 輪に沿った隙間
+  const HG = Math.max(30, 24 + o.gap * 1.2); // 親と子の間
+  const X = new Map<string, number>(), Y = new Map<string, number>(); // 左上
+  for (const c of comps) {
+    if (c.length === 1) {
+      const b = B.get(c[0])!;
+      X.set(b.id, b.x);
+      Y.set(b.id, b.y);
+      continue;
+    }
+    // 真ん中: 線の向きでたどって一番多くに届く物(同じなら線の多い物、今のかたまりの真ん中に近い物)
+    const reach = (s: string) => {
+      const vis = new Set([s]), q = [s];
+      while (q.length) for (const t of out.get(q.pop()!)!) if (!vis.has(t)) (vis.add(t), q.push(t));
+      return vis.size;
+    };
+    const mx = c.reduce((t, v) => t + cen(v).x, 0) / c.length, my = c.reduce((t, v) => t + cen(v).y, 0) / c.length;
+    const score = new Map(c.map((v) => [v, reach(v) * 1e6 + und.get(v)!.size * 1e3 - Math.min(999, Math.hypot(cen(v).x - mx, cen(v).y - my) / 10)]));
+    const root = [...c].sort((a, b) => score.get(b)! - score.get(a)! || (a < b ? -1 : 1))[0];
+    // 木(線でたどって近い順)
+    const ch = new Map<string, string[]>(c.map((v) => [v, []]));
+    const vis = new Set([root]);
+    let layer = [root];
+    while (layer.length) {
+      const next: string[] = [];
+      for (const v of layer)
+        for (const t of [...und.get(v)!].sort((a, b) => cen(a).y - cen(b).y || (a < b ? -1 : 1)))
+          if (!vis.has(t)) (vis.add(t), ch.get(v)!.push(t), next.push(t));
+      layer = next;
+    }
+    // 放射状(2026-12-02 利用者「並べ方は放射状にはなっていてほしい」)。風船の形(balloon tree):
+    // 枝を丸ごと円で囲み(下の枝から順に大きさを決める)、子の円を親のまわりに、互いに重ならない距離で並べる。
+    // 真ん中の子は一周、それより先は親の外向き(親の親から親への向き)を中心にした扇に。
+    // 円どうしが重ならないので、文字は重ならず、線も交わらない
+    const rc = cen(root);
+    const norm = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+    const ang0 = (id: string, from: P2) => Math.atan2(cen(id).y - from.y, cen(id).x - from.x);
+    const FAN = Math.PI * 1.15; // 根元以外の扇の広さの上限(約 200°)
+    const par = new Map<string, string>();
+    for (const [v, k] of ch) for (const x of k) par.set(x, v);
+    const rot = (q: P2, t: number): P2 => ({ x: q.x * Math.cos(t) - q.y * Math.sin(t), y: q.x * Math.sin(t) + q.y * Math.cos(t) });
+    const ext = (n: string, t: number) => {
+      const b = B.get(n)!;
+      return (b.w * Math.abs(Math.cos(t)) + b.h * Math.abs(Math.sin(t))) / 2;
+    };
+    // 枝の形 = 枝の中の物の中心の位置(枝の元の物からの差)。まず外向きを 0° とした「見積もり」を下の枝から作り、
+    // 本番は上から、実際の向きで作り直す(文字の箱は回らないので、回しただけの形はずれる)
+    type Shape = { m: Map<string, P2>; base: number }; // base = この形を作ったときの外向き
+    const est = new Map<string, Shape>();
+    // 枝を、親から距離 d・向き t に置いたとき、親から見た角度の範囲(文字の四隅 + 隙間で)
+    const span = (sh: Shape, d: number, t: number): [number, number] => {
+      let lo = Infinity, hi = -Infinity;
+      const ox = d * Math.cos(t), oy = d * Math.sin(t);
+      for (const [v, q] of sh.m) {
+        const r = rot(q, t - sh.base), b = B.get(v)!, w = b.w / 2 + G / 2, h = b.h / 2 + G / 2;
+        for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+          const a = t + norm(Math.atan2(oy + r.y + sy * h, ox + r.x + sx * w) - t);
+          if (a < lo) lo = a;
+          if (a > hi) hi = a;
+        }
+      }
+      return [lo, hi];
+    };
+    // 子を扇に詰める(t0 から角度の増える向きへ順に)。e = 全員を親からさらに遠ざける距離
+    const pack = (n: string, k: string[], sh: (x: string) => Shape, t0: number, e: number, gapA = 0) => {
+      const ts: number[] = [], ds: number[] = [];
+      let cur = t0;
+      k.forEach((x, i) => {
+        if (i) cur += gapA;
+        const d = ext(n, 0) + ext(x, 0) + HG * jit("d" + x, 0.2) + e;
+        let t = cur;
+        for (let it = 0; it < 4; it++) t += cur - span(sh(x), d, t)[0];
+        // まだ前の子の範囲にかかっていれば、かからなくなるまで進める
+        for (let it = 0; it < 60; it++) {
+          const lo = span(sh(x), d, t)[0];
+          if (lo >= cur - 1e-4) break;
+          t += Math.max(0.004, cur - lo);
+        }
+        ts.push(t);
+        ds.push(d);
+        cur = span(sh(x), d, t)[1];
+      });
+      return { ts, ds, used: cur - t0 };
+    };
+    const fanOut = (n: string, k: string[], sh: (x: string) => Shape, t0: number, lim: number, gapA = 0) => {
+      let lo = 0, hi = 0;
+      if (pack(n, k, sh, t0, 0, gapA).used > lim) {
+        hi = 40;
+        while (pack(n, k, sh, t0, hi, gapA).used > lim && hi < 1e5) hi *= 1.6;
+        for (let i = 0; i < 24; i++) {
+          const m = (lo + hi) / 2;
+          if (pack(n, k, sh, t0, m, gapA).used <= lim) hi = m;
+          else lo = m;
+        }
+      }
+      return pack(n, k, sh, t0, hi, gapA);
+    };
+    const outNow = (n: string) => (par.has(n) ? ang0(n, cen(par.get(n)!)) : 0);
+    for (const n of c) {
+      const o0 = outNow(n);
+      ch.get(n)!.sort((a, b) => norm(ang0(a, cen(n)) - o0) - norm(ang0(b, cen(n)) - o0) || (a < b ? -1 : 1));
+    }
+    // 子の向きを決める(外向き out を真ん中にした扇。狭すぎる扇は少し広げる)
+    // 文字の箱は回らないので、親から見た角度の幅は向きで変わる。扇は実際の向きで詰める(始まりを決め直して数回)
+    const directions = (n: string, out: number, sh: (x: string) => Shape) => {
+      const k = ch.get(n)!;
+      let f = fanOut(n, k, sh, out, FAN), gapA = 0;
+      for (let it = 0; it < 4; it++) {
+        const want = Math.min(FAN, Math.max(f.used, (k.length - 1) * 0.45));
+        gapA = k.length > 1 ? Math.max(0, want - f.used) / (k.length - 1) : 0;
+        const t0 = out - (f.used + gapA * (k.length - 1)) / 2;
+        f = fanOut(n, k, sh, t0, FAN + 1e-6, gapA);
+        f = { ...f, used: f.used - gapA * (k.length - 1) };
+      }
+      return k.map((_, i) => ({ t: f.ts[i], d: f.ds[i] }));
+    };
+    const place = (n: string, out: number, sh: (x: string) => Shape): Shape => {
+      const m = new Map<string, P2>([[n, { x: 0, y: 0 }]]);
+      const k = ch.get(n)!;
+      if (k.length) {
+        const dirs = directions(n, out, sh);
+        k.forEach((x, i) => {
+          const { t, d } = dirs[i], s2 = sh(x), c0 = { x: d * Math.cos(t), y: d * Math.sin(t) };
+          for (const [v, q] of s2.m) {
+            const r = rot(q, t - s2.base);
+            m.set(v, { x: c0.x + r.x, y: c0.y + r.y });
+          }
+        });
+      }
+      return { m, base: out };
+    };
+    const buildEst = (n: string) => {
+      ch.get(n)!.forEach(buildEst);
+      est.set(n, place(n, 0, (x) => est.get(x)!));
+    };
+    ch.get(root)!.forEach(buildEst);
+    // 本番: 上から。子の向きは見積もりで決め、子の枝はその向きで作り直してから、もう一度詰め直す
+    const real = (n: string, out: number): Shape => {
+      const k = ch.get(n)!;
+      if (!k.length) return { m: new Map([[n, { x: 0, y: 0 }]]), base: out };
+      const first = directions(n, out, (x) => est.get(x)!);
+      const got = new Map(k.map((x, i) => [x, real(x, first[i].t)]));
+      // 詰め直して向きが変わった枝は、その向きで作り直す(回すと文字の箱の向きがずれるので)
+      for (let it = 0; it < 3; it++) {
+        const dirs = directions(n, out, (x) => got.get(x)!);
+        let again = false;
+        k.forEach((x, i) => {
+          if (Math.abs(dirs[i].t - got.get(x)!.base) > 0.01) (got.set(x, real(x, dirs[i].t)), (again = true));
+        });
+        if (!again) break;
+      }
+      return place(n, out, (x) => got.get(x)!);
+    };
+    // 真ん中: 一周に詰めて、余りは間に均等に。向きは今の並びから
+    const P = new Map<string, P2>([[root, rc]]);
+    {
+      const k = ch.get(root)!;
+      k.sort((a, b) => ang0(a, rc) - ang0(b, rc) || (a < b ? -1 : 1));
+      const start = ang0(k[0], rc);
+      const lay = (sh: (x: string) => Shape) => {
+        let f = fanOut(root, k, sh, start, Math.PI * 2);
+        for (let it = 0; it < 4; it++) {
+          const pad = Math.max(0, (Math.PI * 2 - f.used) / k.length);
+          const used = f.used;
+          f = fanOut(root, k, sh, start, Math.PI * 2 - pad + 1e-6, pad);
+          f = { ...f, used: f.used - pad * (k.length - 1) };
+          if (Math.abs(f.used - used) < 1e-3) break;
+        }
+        return k.map((_, i) => ({ t: f.ts[i], d: f.ds[i] }));
+      };
+      const first = lay((x) => est.get(x)!);
+      const got = new Map(k.map((x, i) => [x, real(x, first[i].t)]));
+      let fin = lay((x) => got.get(x)!);
+      for (let it = 0; it < 3; it++) {
+        let again = false;
+        k.forEach((x, i) => {
+          if (Math.abs(fin[i].t - got.get(x)!.base) > 0.01) (got.set(x, real(x, fin[i].t)), (again = true));
+        });
+        if (!again) break;
+        fin = lay((x) => got.get(x)!);
+      }
+      k.forEach((x, i) => {
+        const { t, d } = fin[i], s2 = got.get(x)!, c0 = { x: rc.x + d * Math.cos(t), y: rc.y + d * Math.sin(t) };
+        for (const [v, q] of s2.m) {
+          const r = rot(q, t - s2.base);
+          P.set(v, { x: c0.x + r.x, y: c0.y + r.y });
+        }
+      });
+    }
+    // 仕上げ: 重なる文字・線が上を通る文字は、深い方の枝を、その親から遠ざける向きへ少しずつ(向きは変えないので交差は増えない)
+    {
+      const depth = new Map<string, number>([[root, 0]]);
+      const sub = new Map<string, number>();
+      const walk = (n: string): number => {
+        let t = 1;
+        for (const x of ch.get(n)!) (depth.set(x, depth.get(n)! + 1), (t += walk(x)));
+        sub.set(n, t);
+        return t;
+      };
+      walk(root);
+      const desc = (n: string): string[] => [n, ...ch.get(n)!.flatMap(desc)];
+      const push = (v: string, amt: number) => {
+        const pp = P.get(par.get(v)!)!, q = P.get(v)!;
+        const L = Math.hypot(q.x - pp.x, q.y - pp.y) || 1, ux = (q.x - pp.x) / L, uy = (q.y - pp.y) / L;
+        for (const d of desc(v)) {
+          const z = P.get(d)!;
+          P.set(d, { x: z.x + ux * amt, y: z.y + uy * amt });
+        }
+      };
+      const deeper = (a: string, b: string) => (depth.get(a)! !== depth.get(b)! ? (depth.get(a)! > depth.get(b)! ? a : b) : sub.get(a)! <= sub.get(b)! ? a : b);
+      const box = (v: string): Box => ({ id: v, x: P.get(v)!.x - B.get(v)!.w / 2, y: P.get(v)!.y - B.get(v)!.h / 2, w: B.get(v)!.w, h: B.get(v)!.h });
+      const edges = [...par].map(([x, pa]) => [pa, x] as [string, string]);
+      for (let pass = 0; pass < 60; pass++) {
+        let moved = false;
+        for (let i = 0; i < c.length; i++)
+          for (let j = i + 1; j < c.length; j++) {
+            const A = box(c[i]), Bb = box(c[j]);
+            const ox = Math.min(A.x + A.w, Bb.x + Bb.w) - Math.max(A.x, Bb.x) + G / 2, oy = Math.min(A.y + A.h, Bb.y + Bb.h) - Math.max(A.y, Bb.y) + G / 2;
+            if (ox <= 0 || oy <= 0) continue;
+            const m = deeper(c[i], c[j]);
+            if (m === root) continue;
+            push(m, Math.min(ox, oy) + 2);
+            moved = true;
+          }
+        for (const [a, b] of edges) {
+          const A = box(a), Bb = box(b), s0 = clip(A, Bb), s1 = clip(Bb, A);
+          for (const v of c) {
+            if (v === a || v === b || !hitsBox(s0, s1, box(v), 3)) continue;
+            const m = v === root ? b : deeper(v, b) === v ? v : b;
+            push(m, 14);
+            moved = true;
+          }
+        }
+        if (!moved) break;
+      }
+    }
+    for (const v of c) (X.set(v, P.get(v)!.x - B.get(v)!.w / 2), Y.set(v, P.get(v)!.y - B.get(v)!.h / 2));
+  }
+
+  // かたまりどうし・選ばなかった物と重ならないように(大きいかたまりは動かさず、小さい方を離す)
+  const bb = comps.map((c) => ({
+    c,
+    x0: Math.min(...c.map((v) => X.get(v)!)), x1: Math.max(...c.map((v) => X.get(v)! + B.get(v)!.w)),
+    y0: Math.min(...c.map((v) => Y.get(v)!)), y1: Math.max(...c.map((v) => Y.get(v)! + B.get(v)!.h)),
+  }));
+  bb.sort((a, b) => b.c.length - a.c.length || (a.c[0] < b.c[0] ? -1 : 1));
+  const shift = (A: (typeof bb)[number], dx: number, dy: number) => {
+    for (const v of A.c) (X.set(v, X.get(v)! + dx), Y.set(v, Y.get(v)! + dy));
+    (A.x0 += dx), (A.x1 += dx), (A.y0 += dy), (A.y1 += dy);
+  };
+  const g = o.freeGap;
+  for (let pass = 0; pass < 200; pass++) {
+    let moved = false;
+    for (let bi = 0; bi < bb.length; bi++) {
+      const Bx = bb[bi];
+      const others = [...bb.slice(0, bi).map((a) => ({ x0: a.x0, x1: a.x1, y0: a.y0, y1: a.y1 })), ...fixed.map((f) => ({ x0: f.x, x1: f.x + f.w, y0: f.y, y1: f.y + f.h }))];
+      for (const A of others) {
+        const ox = Math.min(A.x1, Bx.x1) - Math.max(A.x0, Bx.x0) + g, oy = Math.min(A.y1, Bx.y1) - Math.max(A.y0, Bx.y0) + g;
+        if (ox <= 0 || oy <= 0) continue;
+        moved = true;
+        const bcx = (Bx.x0 + Bx.x1) / 2 - (A.x0 + A.x1) / 2, bcy = (Bx.y0 + Bx.y1) / 2 - (A.y0 + A.y1) / 2;
+        if (ox < oy) shift(Bx, (bcx >= 0 ? 1 : -1) * ox, 0);
+        else shift(Bx, 0, (bcy >= 0 ? 1 : -1) * oy);
+      }
+    }
+    if (!moved) break;
+  }
+  return new Map(movable.map((b) => [b.id, { x: X.get(b.id)!, y: Y.get(b.id)! }]));
+}
+
+/** 動く物どうしの線に輪があるか */
+function hasCycle(movable: Box[], links: [string, string][]): boolean {
+  const ids = new Set(movable.map((b) => b.id));
+  const par = new Map<string, string>(movable.map((b) => [b.id, b.id]));
+  const find = (x: string): string => (par.get(x) === x ? x : (par.set(x, find(par.get(x)!)), par.get(x)!));
+  const seen = new Set<string>();
+  for (const [a, b] of links) {
+    if (a === b || !ids.has(a) || !ids.has(b)) continue;
+    const k = a < b ? a + "|" + b : b + "|" + a;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    const ra = find(a), rb = find(b);
+    if (ra === rb) return true;
+    par.set(ra, rb);
+  }
+  return false;
+}
+
 /** 新しい左上を返す(movable の全部) */
 export function tidyLayout(movableIn: TidyItem[], fixedIn: TidyItem[], links: [string, string][], opts: Partial<TidyOptions> = {}): Map<string, { x: number; y: number }> {
   const { gap, freeGap, jitter, seed } = { ...TIDY_DEFAULTS, ...opts };
@@ -359,6 +692,22 @@ export function tidyLayout(movableIn: TidyItem[], fixedIn: TidyItem[], links: [s
   const iters = opts.iterations ?? 250;
   const movable: Box[] = movableIn.map(({ id, r }) => ({ id, ...r }));
   if (!movable.length) return new Map();
+  // ほぼ木のつながりなら、真ん中から放射状に(2026-12-02)
+  if (opts.structure !== false && opts.tree !== false) {
+    const t = treeLayout(movable, fixedIn.map(({ id, r }) => ({ id, ...r })), links, { gap, freeGap, jitter, seed });
+    if (t) {
+      const tree = new Map([...t].map(([id, p]) => [id, { x: Math.round(p.x), y: Math.round(p.y) }]));
+      // 輪が少しある木は、今までの整理と比べて、線の交差などが少ない方にする
+      if (!hasCycle(movable, links)) return tree;
+      const force = tidyLayout(movableIn, fixedIn, links, { ...opts, tree: false });
+      const bad = (m: Map<string, P2>) => {
+        const its = [...movableIn.map(({ id, r }) => ({ id, r: { ...r, ...m.get(id) } })), ...fixedIn];
+        const k = tidyMetrics(its, links);
+        return k.cross * 10 + k.shallow * 5 + k.through * 6 + k.parallel * 4 + k.overlap * 20;
+      };
+      return bad(tree) <= bad(force) ? tree : force;
+    }
+  }
   // 遠い fixed は関係ないので外す(速さのため)
   const bx0 = Math.min(...movable.map((n) => n.x)), by0 = Math.min(...movable.map((n) => n.y));
   const bx1 = Math.max(...movable.map((n) => n.x + n.w)), by1 = Math.max(...movable.map((n) => n.y + n.h));

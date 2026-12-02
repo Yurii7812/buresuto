@@ -14,7 +14,7 @@ export const EN: Partial<typeof T> = {
   openBody: "Write a note", openNote: "Open note", outerQuoteHere: "Reference here", scopeThis: "This group",
   openIsland: "Open group to edit", scopeAll: "All", scopeLabel: "Scope", surroundBtn: "Nearby", secRecent: "Recent searches",
   fileOpenFailed: (s) => `Could not open the file: ${s}`,
-  arrMenu: "Layout", arrOrganize: "Tidy", arrOrganizeTip: "Even out the spacing of the selection without overlapping lines or lines over text.",
+  arrMenu: "Layout", arrOrganize: "Tidy", arrOrganizeTip: "Tidy the selection. Tree-like links are laid out radially from the center, without overlapping lines or lines over text.",
   tidySettings: "Tidy and arrange", keysAlone: "Key alone", keysHint: "Hover over or press a key to see what it does. Mouse actions are listed below.", arrMore: "Align and sort…", arrMoreDesc: "Open “Tidy and arrange” at the bottom left.",
   sortTitle: "Sort", sortShape: "Shape", sortShapeV: "One column", sortShapeH: "One row", sortShapeGrid: "Grid (fill columns top to bottom)",
   sortByName: "Name", sortByCreated: "Created", sortByUpdated: "Edited", sortByColor: "Color", placeBarLabel: "Where this group appears", placeMember: "Contains it", placeQuoted: "References it",

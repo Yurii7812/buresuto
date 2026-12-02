@@ -114,3 +114,62 @@ describe("修正23", () => {
     for (let k = 1; k < xs.length; k++) expect(xs[k] - xs[k - 1]).toBe(166); // 150 + 16(長いのは最後の列)
   });
 });
+
+describe("整理: 放射状(2026-12-02)", () => {
+  // 散らかった木: 真ん中 → 5 本 → それぞれ 2〜12 本 → いくつかにさらに子。文字の幅はばらばら、画像のような大きい箱も
+  const tree = () => {
+    const items: TidyItem[] = [{ id: "hub", r: { x: 400, y: 300, w: 130, h: 30 } }];
+    const L: [string, string][] = [];
+    const add = (id: string, parent: string, k: number) => {
+      const big = hash("b" + id) > 0.85;
+      items.push({ id, r: { x: 100 + hash("x" + id) * 800, y: 50 + hash("y" + id) * 600, w: big ? 240 : 60 + hash("w" + id) * 380, h: big ? 190 : 30 } });
+      L.push([parent, id]);
+      void k;
+    };
+    for (let i = 0; i < 5; i++) {
+      add("a" + i, "hub", 0);
+      const n = 2 + Math.floor(hash("n" + i) * 11);
+      for (let j = 0; j < n; j++) {
+        add("a" + i + "b" + j, "a" + i, 0);
+        if (hash("c" + i + j) > 0.6) for (let m = 0; m < 3; m++) add("a" + i + "b" + j + "c" + m, "a" + i + "b" + j, 0);
+      }
+    }
+    return { items, L };
+  };
+  it("線は交わらず、文字は重ならず、線が文字の上を通らない。真ん中は動かない", () => {
+    const { items, L } = tree();
+    const m = tidyLayout(items, [], L, { gap: 12 });
+    const after = apply(items, m);
+    const k = tidyMetrics(after, L);
+    expect(k.cross).toBe(0);
+    expect(k.overlap).toBe(0);
+    expect(k.through).toBe(0);
+    const hub = after.find((i) => i.id === "hub")!.r;
+    expect(Math.abs(hub.x + hub.w / 2 - 465)).toBeLessThanOrEqual(1);
+    expect(Math.abs(hub.y + hub.h / 2 - 315)).toBeLessThanOrEqual(1);
+  });
+  it("真ん中の子は、真ん中のまわりを一周する(左右だけでなく上下にも)", () => {
+    const { items, L } = tree();
+    const after = apply(items, tidyLayout(items, [], L, {}));
+    const c = (id: string) => {
+      const r = after.find((i) => i.id === id)!.r;
+      return { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+    };
+    const h = c("hub");
+    const quads = new Set([0, 1, 2, 3, 4].map((i) => {
+      const p = c("a" + i);
+      return (p.x >= h.x ? 1 : 0) + (p.y >= h.y ? 2 : 0);
+    }));
+    expect(quads.size).toBeGreaterThanOrEqual(3);
+  });
+  it("子は親より真ん中から遠い(外へ広がる)", () => {
+    const { items, L } = tree();
+    const after = apply(items, tidyLayout(items, [], L, {}));
+    const c = (id: string) => {
+      const r = after.find((i) => i.id === id)!.r;
+      return { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+    };
+    const h = c("hub"), d = (id: string) => Math.hypot(c(id).x - h.x, c(id).y - h.y);
+    for (const [p, ch] of L) if (p !== "hub") expect(d(ch)).toBeGreaterThan(d(p));
+  });
+});
