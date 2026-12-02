@@ -432,7 +432,8 @@ function treeLayout(movable: Box[], fixed: Box[], links: [string, string][], o: 
     // 真ん中の子は一周、それより先は親の外向き(親の親から親への向き)を中心にした扇に。
     // 円どうしが重ならないので、文字は重ならず、線も交わらない
     const rc = cen(root);
-    const norm = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+    const TAU = Math.PI * 2;
+    const norm = (a: number) => a - TAU * Math.round(a / TAU); // -π〜π に(atan2 より軽い)
     const ang0 = (id: string, from: P2) => Math.atan2(cen(id).y - from.y, cen(id).x - from.x);
     const FAN = Math.PI * 1.15; // 根元以外の扇の広さの上限(約 200°)
     const par = new Map<string, string>();
@@ -486,7 +487,7 @@ function treeLayout(movable: Box[], fixed: Box[], links: [string, string][], o: 
       if (pack(n, k, sh, t0, 0, gapA).used > lim) {
         hi = 40;
         while (pack(n, k, sh, t0, hi, gapA).used > lim && hi < 1e5) hi *= 1.6;
-        for (let i = 0; i < 24; i++) {
+        for (let i = 0; i < 16 && hi - lo > 1; i++) {
           const m = (lo + hi) / 2;
           if (pack(n, k, sh, t0, m, gapA).used <= lim) hi = m;
           else lo = m;
@@ -534,6 +535,10 @@ function treeLayout(movable: Box[], fixed: Box[], links: [string, string][], o: 
     };
     ch.get(root)!.forEach(buildEst);
     // 本番: 上から。子の向きは見積もりで決め、子の枝はその向きで作り直してから、もう一度詰め直す
+    // 作り直しは回数を限る(深い鎖で、作り直しが下の段で掛け算になって終わらなくなった。2026-12-03)。
+    // 限りを越えたら、作った形を回して使う(少しずれても、仕上げで重なり・線を直す)
+    let rebuilds = 0;
+    const REBUILDS = c.length * 6;
     const real = (n: string, out: number): Shape => {
       const k = ch.get(n)!;
       if (!k.length) return { m: new Map([[n, { x: 0, y: 0 }]]), base: out };
@@ -544,7 +549,7 @@ function treeLayout(movable: Box[], fixed: Box[], links: [string, string][], o: 
         const dirs = directions(n, out, (x) => got.get(x)!);
         let again = false;
         k.forEach((x, i) => {
-          if (Math.abs(dirs[i].t - got.get(x)!.base) > 0.01) (got.set(x, real(x, dirs[i].t)), (again = true));
+          if (rebuilds < REBUILDS && Math.abs(dirs[i].t - got.get(x)!.base) > 0.01) (rebuilds++, got.set(x, real(x, dirs[i].t)), (again = true));
         });
         if (!again) break;
       }
@@ -573,7 +578,7 @@ function treeLayout(movable: Box[], fixed: Box[], links: [string, string][], o: 
       for (let it = 0; it < 3; it++) {
         let again = false;
         k.forEach((x, i) => {
-          if (Math.abs(fin[i].t - got.get(x)!.base) > 0.01) (got.set(x, real(x, fin[i].t)), (again = true));
+          if (rebuilds < REBUILDS && Math.abs(fin[i].t - got.get(x)!.base) > 0.01) (rebuilds++, got.set(x, real(x, fin[i].t)), (again = true));
         });
         if (!again) break;
         fin = lay((x) => got.get(x)!);
@@ -636,6 +641,7 @@ function treeLayout(movable: Box[], fixed: Box[], links: [string, string][], o: 
       // 深い枝から順に、枝を丸ごと親の方へ、重なり・交差・線が文字の上を通る手前まで引き寄せる(向きは変えない)
       const segBox = (p: P2, q: P2, r: Box, m: number) => {
         const L = r.x - m, R = r.x + r.w + m, T = r.y - m, Bt = r.y + r.h + m;
+        if (Math.max(p.x, q.x) <= L || Math.min(p.x, q.x) >= R || Math.max(p.y, q.y) <= T || Math.min(p.y, q.y) >= Bt) return false; // 先に外枠で
         // 線分と箱(Liang–Barsky)
         let t0 = 0, t1 = 1;
         const dx = q.x - p.x, dy = q.y - p.y;
@@ -651,27 +657,39 @@ function treeLayout(movable: Box[], fixed: Box[], links: [string, string][], o: 
         }
         return true;
       };
+      let bx: Map<string, Box> | null = null; // ok() の中だけ: 箱は 1 回だけ作る
+      const bb = (v: string) => bx?.get(v) ?? box(v);
       const ends = (a: string, b: string): [P2, P2] => {
-        const A = box(a), Bb = box(b);
+        const A = bb(a), Bb = bb(b);
         return [clip(A, Bb), clip(Bb, A)];
       };
       const allE: [string, string][] = c.flatMap((a) => [...und.get(a)!].filter((b) => a < b).map((b) => [a, b] as [string, string]));
       // inner = 枝の中どうしも見る(回すと文字の箱は回らないので、枝の中の隙間も変わる)
-      const ok = (S: Set<string>, top: string, inner = false) => {
+      const ok = (S: Set<string>, top: string, inner = false): boolean => {
+        bx = new Map(c.map((v) => [v, box(v)]));
+        try {
+          return okIn(S, top, inner);
+        } finally {
+          bx = null;
+        }
+      };
+      const okIn = (S: Set<string>, top: string, inner: boolean) => {
         const pa = par.get(top)!;
-        const gp = rectGap(box(pa), box(top));
+        const gp = rectGap(bb(pa), bb(top));
         if (gp.ax !== null || gp.d < HG * 0.7) return false;
         const inS = [...S], out = c.filter((v) => !S.has(v));
         if (inner)
           for (let i = 0; i < inS.length; i++)
             for (let j = i + 1; j < inS.length; j++) {
-              const g2 = rectGap(box(inS[i]), box(inS[j]));
+              const g2 = rectGap(bb(inS[i]), bb(inS[j]));
               if (g2.ax !== null || g2.d < G) return false;
             }
         for (const v of inS) {
-          const A = box(v);
+          const A = bb(v);
           for (const u of out) {
-            const g2 = rectGap(A, box(u));
+            const U = bb(u);
+            if (U.x > A.x + A.w + G || A.x > U.x + U.w + G || U.y > A.y + A.h + G || A.y > U.y + U.h + G) continue; // 遠い
+            const g2 = rectGap(A, U);
             if (g2.ax !== null || g2.d < G) return false;
           }
         }
@@ -684,12 +702,12 @@ function treeLayout(movable: Box[], fixed: Box[], links: [string, string][], o: 
             const [r, s] = ends(x, y);
             if (segInter(p, q, r, s)) return false;
           }
-          for (const u of c) if (u !== a && u !== b && segBox(p, q, box(u), 4)) return false;
+          for (const u of c) if (u !== a && u !== b && segBox(p, q, bb(u), 4)) return false;
         }
         for (const [x, y] of allE) {
           if (S.has(x) || S.has(y)) continue;
           const [r, s] = ends(x, y);
-          for (const v of inS) if (segBox(r, s, box(v), 4)) return false;
+          for (const v of inS) if (segBox(r, s, bb(v), 4)) return false;
         }
         return true;
       };
@@ -730,6 +748,8 @@ function treeLayout(movable: Box[], fixed: Box[], links: [string, string][], o: 
       for (let round = 0; round < 6; round++) {
         let gain = 0;
         for (const v of order) {
+          const gp0 = rectGap(box(par.get(v)!), box(v));
+          if (gp0.ax === null && gp0.d < HG * 1.1) continue; // もう十分近い
           const S = new Set(desc(v)), o = P.get(par.get(v)!)!;
           let best = 0, bestT = 0;
           const save = new Map([...S].map((d) => [d, P.get(d)!]));

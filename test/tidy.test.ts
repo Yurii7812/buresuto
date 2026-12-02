@@ -194,3 +194,28 @@ describe("整理: 放射状(2026-12-02)", () => {
     for (const [p, ch] of L) if (p !== "hub") expect(d(ch)).toBeGreaterThan(d(p));
   });
 });
+
+describe("整理: 深い鎖でも止まらない(2026-12-03)", () => {
+  it("40 段の鎖(各段に枝 2〜3 本)を 3 秒以内に、交差・重なりなしで", () => {
+    const items: TidyItem[] = [{ id: "n0", r: { x: 0, y: 0, w: 200, h: 30 } }];
+    const L: [string, string][] = [];
+    let prev = "n0";
+    for (let d = 1; d <= 40; d++) {
+      const id = "n" + d;
+      items.push({ id, r: { x: d * 30, y: d * 20, w: 160 + (d % 5) * 40, h: 30 } });
+      L.push([prev, id]);
+      for (let k = 0; k < 2 + (d % 2); k++) {
+        const b = `b${d}_${k}`;
+        items.push({ id: b, r: { x: d * 30 + k * 10, y: d * 20 + 40, w: 120 + k * 30, h: 30 } });
+        L.push([id, b]);
+      }
+      prev = id;
+    }
+    const t0 = Date.now();
+    const after = apply(items, tidyLayout(items, [], L, { gap: 12 }));
+    expect(Date.now() - t0).toBeLessThan(3000);
+    const k = tidyMetrics(after, L);
+    expect(k.cross).toBe(0);
+    expect(k.overlap).toBe(0);
+  });
+});
