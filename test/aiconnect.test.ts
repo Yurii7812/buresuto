@@ -257,3 +257,49 @@ describe("URL を変わらないようにする(ngrok)", () => {
     }
   });
 });
+
+describe("画像のアップロード(2026-12-03「生成画像を直接アップロードできない」)", () => {
+  const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+  it("add_items の image_base64: data: URL つきでも無しでも、画像のノードになる。image_asset は assets/ の物だけ", async () => {
+    const got: string[] = [];
+    const h: AiHost = { ...host(), fetchImage: async (u) => (got.push(u), { rel: "assets/20261203-aa-x.png", name: "x.png" }) };
+    const r = await runAiTool(h, "add_items", { board_id: ROOT_ID, items: [{ key: "a", image_base64: PNG.toString("base64"), image_name: "juzu.png" }, { key: "b", image_base64: "data:image/png;base64," + PNG.toString("base64"), title: "二枚目" }, { key: "c", image_asset: "assets/20261203-bb-big.png", image_name: "大きい画像" }] });
+    expect(r.isError).toBeFalsy();
+    const ids = Object.fromEntries((JSON.parse(r.text).added as { key: string; id: string }[]).map((x) => [x.key, x.id]));
+    expect(got).toHaveLength(2);
+    expect(got[0]).toMatch(/^data:image\/png;base64,iVBOR.*#name=juzu\.png$/);
+    expect(v.get(ids.a)!.file).toBe("assets/20261203-aa-x.png");
+    expect(v.get(ids.c)!.file).toBe("assets/20261203-bb-big.png");
+    expect(v.get(ids.c)!.title).toBe("大きい画像");
+    for (const bad of [{ image_base64: "これは画像ではない" }, { image_asset: "../secret.png" }, { image_asset: "assets/../x.png" }, { image_asset: "/etc/passwd" }]) {
+      expect((await runAiTool(h, "add_items", { board_id: ROOT_ID, items: [bad] })).isError).toBe(true);
+    }
+  });
+
+  it("POST /upload/<鍵>: 画像を置いて、assets/… を返す。鍵が違えば 404・画像でなければ 415・大きすぎれば 413", async () => {
+    process.env.BURESUTO_TEST = "1";
+    const { AiConnect, imageExt } = await import("../src/main/aiconnect");
+    expect(imageExt(PNG)).toBe(".png");
+    expect(imageExt(Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'></svg>"))).toBe(".svg");
+    expect(imageExt(Buffer.from("hello world, not an image"))).toBeNull();
+    const saved: { name: string; n: number }[] = [];
+    const s = new AiConnect(t.dir, "0.3.0", async () => ({ text: "ok" }), () => {}, async (name, data) => (saved.push({ name, n: data.length }), "assets/20261203-zz-" + name));
+    const info = await s.start("upkey1234", false);
+    try {
+      const up = info.local!.replace("/mcp/", "/upload/");
+      const r = await fetch(up + "?name=" + encodeURIComponent("数珠 コラージュ"), { method: "POST", headers: { "content-type": "image/png" }, body: PNG });
+      expect(r.status).toBe(200);
+      const j = (await r.json()) as { asset: string; name: string };
+      expect(j.name).toBe("数珠_コラージュ.png");
+      expect(j.asset).toBe("assets/20261203-zz-数珠_コラージュ.png");
+      expect(saved[0].n).toBe(PNG.length);
+      expect((await fetch(up.replace("upkey1234", "wrong"), { method: "POST", body: PNG })).status).toBe(404);
+      expect((await fetch(up, { method: "POST", body: "plain text, not an image at all" })).status).toBe(415);
+      expect((await fetch(up)).status).toBe(405);
+      const bearer = await fetch(up.replace("/upkey1234", ""), { method: "POST", headers: { authorization: "Bearer upkey1234" }, body: PNG });
+      expect(bearer.status).toBe(200);
+    } finally {
+      await s.stop();
+    }
+  });
+});

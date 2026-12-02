@@ -26,6 +26,23 @@ export interface AiInfo {
 }
 
 export const AI_PORT = 47731;
+/** MCP の 1 回の要求の大きさ(画像を base64 で渡すので大きめ)と、画像 1 枚の大きさ */
+const MAX_MCP_BODY = 24 * 1024 * 1024;
+export const MAX_IMAGE = 15 * 1024 * 1024;
+
+/** 中身が画像なら、その拡張子(.png など)。違えば null(見た目だけでなく、先頭のバイトで見る) */
+export function imageExt(b: Uint8Array): string | null {
+  const h = (i: number, ...v: number[]) => v.every((x, k) => b[i + k] === x);
+  if (b.length < 12) return null;
+  if (h(0, 0x89, 0x50, 0x4e, 0x47)) return ".png";
+  if (h(0, 0xff, 0xd8, 0xff)) return ".jpg";
+  if (h(0, 0x47, 0x49, 0x46, 0x38)) return ".gif";
+  if (h(0, 0x52, 0x49, 0x46, 0x46) && h(8, 0x57, 0x45, 0x42, 0x50)) return ".webp";
+  if (h(4, 0x66, 0x74, 0x79, 0x70) && (h(8, 0x61, 0x76, 0x69, 0x66) || h(8, 0x61, 0x76, 0x69, 0x73))) return ".avif";
+  const head = Buffer.from(b.subarray(0, 300)).toString("utf8").trimStart().toLowerCase();
+  if (head.startsWith("<svg") || (head.startsWith("<?xml") && head.includes("<svg"))) return ".svg";
+  return null;
+}
 
 export class AiConnect {
   private http: Server | null = null;
@@ -37,6 +54,8 @@ export class AiConnect {
     private version: string,
     private exec: ToolExec,
     private onInfo: (i: AiInfo) => void,
+    /** 画像のアップロード(POST /upload/<鍵>)で受け取った画像を保管フォルダに置く。置いた場所(assets/…)を返す */
+    private upload?: (name: string, data: Uint8Array) => Promise<string>,
   ) {}
 
   async start(token: string, outside: boolean, ngrok?: NgrokSettings | null): Promise<AiInfo> {
@@ -80,19 +99,21 @@ export class AiConnect {
   }
 
   private async serve(req: IncomingMessage, res: ServerResponse, token: string): Promise<void> {
-    const url = (req.url ?? "/").split("?")[0];
+    const [url, query = ""] = (req.url ?? "/").split("?");
     const auth = req.headers.authorization ?? "";
     const okPath = url === `/mcp/${token}` || (url === "/mcp" && auth === `Bearer ${token}`);
+    const okUpload = url === `/upload/${token}` || (url === "/upload" && auth === `Bearer ${token}`);
     // ブラウザのページから 127.0.0.1 を突かれないように(DNS rebinding)。AI のアプリは Origin を付けない
     const origin = req.headers.origin;
     if (origin && !/^https:\/\/(claude\.ai|chatgpt\.com|chat\.openai\.com)$/.test(origin)) {
       res.writeHead(403);
       return void res.end();
     }
-    if (!okPath) {
+    if (!okPath && !okUpload) {
       res.writeHead(404);
       return void res.end();
     }
+    if (okUpload) return void (await this.serveUpload(req, res, query));
     if (req.method === "GET" || req.method === "DELETE") {
       res.writeHead(405, { allow: "POST" });
       return void res.end();
@@ -105,7 +126,7 @@ export class AiConnect {
     let size = 0;
     for await (const c of req) {
       size += (c as Buffer).length;
-      if (size > 4 * 1024 * 1024) {
+      if (size > MAX_MCP_BODY) {
         res.writeHead(413);
         return void res.end();
       }
@@ -125,6 +146,34 @@ export class AiConnect {
     }
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify(out));
+  }
+
+  /** 画像のアップロード: POST /upload/<鍵>?name=ファイル名(本文 = 画像のバイト列。Content-Type: image/* か、中身が画像)。置いた場所を JSON で返す。
+   * 取った場所(assets/…)は、add_items の image_asset に渡すと、ボードに画像として出る(2026-12-03 「生成画像を直接アップロードできない」) */
+  private async serveUpload(req: IncomingMessage, res: ServerResponse, query: string): Promise<void> {
+    const send = (code: number, o: unknown): void => {
+      res.writeHead(code, { "content-type": "application/json" });
+      res.end(JSON.stringify(o));
+    };
+    if (req.method !== "POST" && req.method !== "PUT") return void (res.writeHead(405, { allow: "POST, PUT" }), res.end());
+    if (!this.upload) return void send(501, { error: "upload is not available" });
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const c of req) {
+      size += (c as Buffer).length;
+      if (size > MAX_IMAGE) return void send(413, { error: `image is too large (max ${MAX_IMAGE / 1024 / 1024}MB)` });
+      chunks.push(c as Buffer);
+    }
+    const data = Buffer.concat(chunks);
+    const ext = imageExt(data);
+    if (!ext) return void send(415, { error: "not an image (png/jpeg/gif/webp/svg/avif only)" });
+    let name = decodeURIComponent(new URLSearchParams(query).get("name") ?? String(req.headers["x-file-name"] ?? "")).replace(/[^\p{L}\p{N}._-]+/gu, "_").slice(-80) || "image";
+    if (!/\.(jpe?g|png|gif|webp|svg|avif)$/i.test(name)) name += ext;
+    try {
+      send(200, { asset: await this.upload(name, new Uint8Array(data)), name, bytes: data.length });
+    } catch (e) {
+      send(500, { error: (e as Error).message });
+    }
   }
 
   /** 作ったばかりのトンネルは 10〜30 秒つながらない。この入口が答える(GET に 405)まで待つ(貼ってすぐ使えるように) */

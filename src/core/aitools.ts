@@ -24,6 +24,7 @@ export const AI_INSTRUCTIONS = `BURESUTO is the user's note app: an infinite-can
 - Colors 1-8 = red, orange, yellow, green, teal, blue, purple, pink. "fill" is the background color of the text; the user marks genre/category headings with fill 4 (green) and the main hub with fill 1 (red). "color" is the text color.
 - The user writes in Japanese. Write new content in Japanese unless asked otherwise.
 - Before working, find and read the board titled "AI操作マニュアル" (the user's own rules for AI; search for it). Keep the user's words ("私:") apart from your own notes, link new records to related old ones, and never delete a record because it later turns out wrong: add a correction node instead.
+- Pictures you made yourself (charts, collages): put them on a board with add_items image_base64 (small) or, for big ones when you can send HTTP requests, upload the bytes to POST <this server URL, /mcp/ replaced by /upload/>?name=x.png and pass the returned "asset" as image_asset. Say so honestly if neither is possible; do not claim the image was added.
 - If the user says "BURESUTOの修正をやっておいて" (or "ブレストの修正やっといて"): open the board titled "BURESUTO" and read its node "AI向け：ここから読む". Do the red "修正N" items that are not yet grouped (a "修正N" board means done), lowest number first. Write what you did in a brown (fill 2) child node starting with "AIの対応:". Whether an item counts as done is the user's decision.
 - Start with list_boards or search, then read_board before changing a board. Prefer add_items with links so new knowledge hangs off the right existing item; images: give image_url (a direct link to a .jpg/.png, e.g. from Wikimedia upload.wikimedia.org).
 - Every tool call is one undo step for the user (Ctrl+Z). Do not delete or move the user's items unless asked.`;
@@ -78,7 +79,10 @@ export const AI_TOOLS: { name: string; description: string; inputSchema: Json; r
               body: S("markdown body (note only)"),
               fill: N("background color 1-8 (4 = green for genre headings)"),
               color: N("text color 1-8"),
-              image_url: S("http(s) URL of an image to download and show"),
+              image_url: S("http(s) URL of an image to download and show (a data: URL also works)"),
+              image_base64: S("the image itself, base64 (png/jpeg/gif/webp/svg; with or without the data:image/…;base64, prefix; max 15MB decoded). Use it for an image you generated. Keep it small (downscale / JPEG) because the whole text goes through the call"),
+              image_asset: S("an image already uploaded to the vault: the \"asset\" path returned by POST <this server's URL with /mcp/ replaced by /upload/>?name=file.png (raw image bytes as the body). Best for big images when you can make HTTP requests"),
+              image_name: S("file name / caption for image_base64 or image_asset (e.g. juzu.png)"),
               inside: S("put this item inside another board instead: a key of a new board item, or an existing board id"),
               x: N("left (optional)"),
               y: N("top (optional)"),
@@ -331,7 +335,7 @@ async function addItems(host: AiHost, a: Json): Promise<{ out: unknown; changed?
       need(!keys.has(k), `duplicate key: ${k}`);
       keys.set(k, i);
     }
-    need(str(it.title) !== undefined || str(it.image_url), `item ${k ?? i} has no title`);
+    need(str(it.title) !== undefined || str(it.image_url) || str(it.image_base64) || str(it.image_asset), `item ${k ?? i} has no title`);
   });
   // 入れる先(inside)
   const where: string[] = items.map(() => board);
@@ -351,9 +355,26 @@ async function addItems(host: AiHost, a: Json): Promise<{ out: unknown; changed?
   // 先に画像を取ってくる(取れなければ、何も足さずに失敗を返す)
   const imgs = await Promise.all(
     items.map(async (it) => {
+      const asset = str(it.image_asset);
+      if (asset) {
+        need(/^assets\/[^/\\]+$/.test(asset) && !asset.includes(".."), `image_asset must look like assets/xxx.png (the "asset" returned by the upload): ${asset}`);
+        return { rel: asset, name: str(it.image_name) ?? asset.split("/").pop()! };
+      }
+      const b64 = str(it.image_base64);
+      if (b64) {
+        const m = /^data:([^;,]*)(?:;[^,]*)?;base64,(.*)$/s.exec(b64.trim());
+        const payload = (m ? m[2] : b64).replace(/\s+/g, "");
+        need(payload.length > 20 && /^[A-Za-z0-9+/_-]+=*$/.test(payload), "image_base64 is not base64");
+        need(payload.length <= 21 * 1024 * 1024, "image_base64 is too large (max 15MB decoded)");
+        try {
+          return await host.fetchImage(`data:${m?.[1] || "image/png"};base64,${payload}#name=${encodeURIComponent(str(it.image_name) ?? str(it.title) ?? "image")}`);
+        } catch (e) {
+          throw new ToolError(`could not store the image: ${(e as Error).message}`);
+        }
+      }
       const u = str(it.image_url);
       if (!u) return null;
-      need(/^https?:\/\//.test(u), `image_url must be http(s): ${u}`);
+      need(/^https?:\/\/|^data:/.test(u), `image_url must be http(s) or a data: URL: ${u.slice(0, 60)}`);
       try {
         return await host.fetchImage(u);
       } catch (e) {

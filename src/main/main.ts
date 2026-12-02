@@ -7,7 +7,7 @@ import { atomicWrite, FsVaultIO } from "./fsio";
 import { DEFAULT_OCR, makeEngines, type OcrSettings } from "./ocr";
 import { DEFAULT_CROP, PaperStore, type CropSettings } from "./paperio";
 import { ShareServer } from "./share";
-import { AiConnect, normalizeDomain, type AiInfo, type NgrokSettings } from "./aiconnect";
+import { AiConnect, imageExt, normalizeDomain, type AiInfo, type NgrokSettings } from "./aiconnect";
 import { backupInfo, backupNow } from "./backup";
 import { randomBytes } from "node:crypto";
 import * as Phone from "./phone";
@@ -350,7 +350,18 @@ function registerIpc(): void {
   });
   /** AI が渡した URL の画像を取ってきて添付にする */
   ipcMain.handle("ai:fetchImage", async (_e, url: string) => {
-    if (!/^https?:\/\//.test(url)) throw new Error("http(s) の URL だけ");
+    // data: URL(AI が画像をそのまま渡した。data:image/png;base64,… の後ろに #name=名前)
+    const dm = /^data:([^;,]*)(?:;[^,]*)?;base64,([A-Za-z0-9+/=\s_-]+)(?:#name=(.*))?$/.exec(url);
+    if (dm) {
+      const data = new Uint8Array(Buffer.from(dm[2].replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/"), "base64"));
+      if (data.length > 15 * 1024 * 1024) throw new Error("image is too large (max 15MB)");
+      const ext = imageExt(data);
+      if (!ext) throw new Error("not an image (png/jpeg/gif/webp/svg/avif only)");
+      let name = decodeURIComponent(dm[3] ?? "").replace(/[^\p{L}\p{N}._-]+/gu, "_").slice(-80) || "image";
+      if (!/\.(jpe?g|png|gif|webp|svg|avif)$/i.test(name)) name += ext;
+      return { rel: await needIO().saveAttachment(name, data), name };
+    }
+    if (!/^https?:\/\//.test(url)) throw new Error("http(s) の URL か data: URL だけ");
     const res = await net.fetch(url, { headers: { "user-agent": "BURESUTO (note app; image for the user's board)" }, signal: AbortSignal.timeout(30000) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const type = res.headers.get("content-type") ?? "";
@@ -501,5 +512,6 @@ function ai(): AiConnect {
         win.webContents.send("ai:call", { id, name, args });
       }),
     (i: AiInfo) => win?.webContents.send("ai:info", i),
+    (name, data) => needIO().saveAttachment(name, data),
   ));
 }

@@ -113,3 +113,27 @@ test("AI につなぐ: 共有のメニューからつなぎ、MCP で頼むと�
     }, { timeout: 15000 })
     .toBe(3);
 });
+
+test("AI が作った画像を、base64 で渡す・アップロードして渡す、のどちらでもボードに出る(2026-12-03)", async () => {
+  await page.locator(".tbtn.share-btn").click();
+  await page.locator(".ctxmenu .item", { hasText: "AI につなぐ" }).click();
+  await page.locator(".ai-modal button", { hasText: "つなぐ" }).click();
+  await expect(page.locator(".ai-modal .ai-state.on")).toBeVisible();
+  const url = await page.locator(".ai-modal .share-invite").first().inputValue();
+  await page.locator(".ai-modal button", { hasText: "OK" }).click();
+  // 1) base64
+  const a = await rpc(url, "tools/call", { name: "add_items", arguments: { board_id: "root", items: [{ key: "p", image_base64: PNG.toString("base64"), image_name: "collage.png", title: "コラージュ(base64)" }] } });
+  expect(a.result.isError).toBe(false);
+  await expect(page.locator(".node img")).toHaveCount(1);
+  // 2) アップロード → image_asset
+  const up = await fetch(url.replace("/mcp/", "/upload/") + "?name=big.png", { method: "POST", headers: { "content-type": "image/png" }, body: PNG });
+  expect(up.status).toBe(200);
+  const { asset } = (await up.json()) as { asset: string };
+  expect(asset).toMatch(/^assets\/.*big\.png$/);
+  const b = await rpc(url, "tools/call", { name: "add_items", arguments: { board_id: "root", items: [{ key: "q", image_asset: asset, title: "アップロードした画像" }] } });
+  expect(b.result.isError).toBe(false);
+  await expect(page.locator(".node img")).toHaveCount(2);
+  const files = readdirSync(path.join(vault, "assets"));
+  expect(files.some((f) => f.endsWith("collage.png"))).toBe(true);
+  expect(files.some((f) => f.endsWith("big.png"))).toBe(true);
+});
