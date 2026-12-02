@@ -449,9 +449,10 @@ function createWindow(): void {
   });
   Menu.setApplicationMenu(null);
   win.loadFile(path.join(__dirname, "../renderer/index.html"));
-  // 窓の中でのページ移動はさせない(リンクは外部のブラウザで)
-  win.webContents.on("will-navigate", (e, url) => {
-    if (!url.startsWith("file:")) e.preventDefault();
+  // アプリの窓は常にキャンバス。相対 Markdown リンクによる file: への移動も禁止する。
+  // 初回の win.loadFile はプログラムによる読み込みなので、このイベントの対象外。
+  win.webContents.on("will-navigate", (e) => {
+    e.preventDefault();
   });
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//.test(url)) shell.openExternal(url);
