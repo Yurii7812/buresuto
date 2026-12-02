@@ -1314,3 +1314,5 @@ body.capturing .canvas-organize { visibility: hidden; }
 .ai-modal .ai-warn { color: var(--c1); margin-top: 10px; }
 /* チェックリスト: 済んでいない物と済んだ物の境に線(2026-12-03 利用者「分けるように」) */
 .ProseMirror li.task:not(.done) + li.task.done, .cv-body li.task:not(.done) + li.task.done { border-top: 1px dashed var(--line, color-mix(in srgb, var(--fg) 25%, transparent)); margin-top: 6px; padding-top: 6px; }
+.ai-modal .ai-ngrok { margin-top: 14px; padding-top: 10px; border-top: 1px solid color-mix(in srgb, var(--fg) 15%, transparent); }
+.ai-modal .ai-ngrok .share-line { margin-top: 6px; }

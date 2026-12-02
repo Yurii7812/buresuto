@@ -1,7 +1,7 @@
 // 画面(renderer)に渡す、限られた API
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 
-type AiInfoView = { on: boolean; local: string | null; public: string | null; tunnelError?: string; starting?: boolean };
+type AiInfoView = { on: boolean; fixed?: boolean; local: string | null; public: string | null; tunnelError?: string; starting?: boolean };
 
 const api = {
   getConfig: () => ipcRenderer.invoke("config:get"),
@@ -42,6 +42,8 @@ const api = {
   aiStart: (outside: boolean): Promise<AiInfoView> => ipcRenderer.invoke("ai:start", outside),
   aiStop: (): Promise<AiInfoView> => ipcRenderer.invoke("ai:stop"),
   aiInfo: (): Promise<AiInfoView> => ipcRenderer.invoke("ai:info"),
+  aiSetNgrok: (ng: { authtoken: string; domain: string } | null): Promise<AiInfoView> => ipcRenderer.invoke("ai:setNgrok", ng),
+  aiNgrok: (): Promise<{ domain: string } | null> => ipcRenderer.invoke("ai:ngrok"),
   aiFetchImage: (url: string): Promise<{ rel: string; name: string }> => ipcRenderer.invoke("ai:fetchImage", url),
   onAiInfo: (fn: (i: AiInfoView) => void) => ipcRenderer.on("ai:info", (_e, i) => fn(i)),
   onAiCall: (fn: (c: { id: number; name: string; args: Record<string, unknown> }) => Promise<{ text: string; isError?: boolean }>) =>

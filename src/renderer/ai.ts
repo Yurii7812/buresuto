@@ -5,7 +5,7 @@ import type { Canvas } from "./canvas";
 import { T } from "./strings";
 import { api, h, toast } from "./ui";
 
-type AiInfo = { on: boolean; local: string | null; public: string | null; tunnelError?: string; starting?: boolean };
+type AiInfo = { on: boolean; fixed?: boolean; local: string | null; public: string | null; tunnelError?: string; starting?: boolean };
 
 let measureCtx: CanvasRenderingContext2D | null = null;
 function textWidth(s: string, px: number): number {
@@ -85,7 +85,7 @@ export class AiBridge {
       const parts: (HTMLElement | string)[] = [h("p", { class: i.on ? "ai-state on" : "ai-state", text: i.on ? T.aiStateOn : T.aiStateOff })];
       if (i.on) {
         if (i.starting) parts.push(h("p", { class: "muted small", text: T.aiStarting }));
-        else if (i.public) parts.push(row(T.aiPublic, i.public, T.aiPublicHelp));
+        else if (i.public) parts.push(row(T.aiPublic, i.public, i.fixed ? T.aiPublicFixedHelp : T.aiPublicHelp));
         else if (i.tunnelError) parts.push(h("p", { class: "muted small", text: T.aiNoPublic(i.tunnelError) }));
         if (i.local) {
           parts.push(row(T.aiLocal, i.local));
@@ -93,8 +93,47 @@ export class AiBridge {
         }
         parts.push(h("p", { class: "small ai-warn", text: T.aiWarn }));
       }
+      parts.push(ngBox);
       body.replaceChildren(...parts);
     };
+    // URL を変わらないようにする(ngrok。2026-12-03 利用者「url固定したい」)
+    const ngBox = h("div", { class: "ai-ngrok" });
+    const drawNg = async () => {
+      const cur = await api().aiNgrok();
+      if (cur) {
+        const off = h("button", { class: "btn", text: T.aiNgrokOff });
+        off.addEventListener("click", async () => {
+          this.info = await api().aiSetNgrok(null);
+          await drawNg();
+          refresh();
+        });
+        ngBox.replaceChildren(h("div", { class: "share-label", text: T.aiNgrokTitle }), h("p", { class: "small", text: T.aiNgrokUsing(cur.domain) }), off);
+        return;
+      }
+      const tok = h("input", { class: "share-invite", type: "password", placeholder: "Authtoken", autocomplete: "off" }) as HTMLInputElement;
+      const dom = h("input", { class: "share-invite", placeholder: "〜.ngrok-free.app", autocomplete: "off" }) as HTMLInputElement;
+      const save = h("button", { class: "btn primary", text: T.aiNgrokSave });
+      save.addEventListener("click", async () => {
+        if (!tok.value.trim() || !dom.value.trim()) return void toast(T.aiNgrokNeed);
+        save.disabled = true;
+        this.info = { ...this.info, starting: this.info.on };
+        refresh();
+        try {
+          this.info = await api().aiSetNgrok({ authtoken: tok.value, domain: dom.value });
+        } catch (e) {
+          toast((e as Error).message);
+        }
+        await drawNg();
+        refresh();
+      });
+      ngBox.replaceChildren(
+        h("div", { class: "share-label", text: T.aiNgrokTitle }),
+        h("p", { class: "muted small", text: T.aiNgrokHelp }),
+        h("div", { class: "share-line" }, tok),
+        h("div", { class: "share-line" }, dom, save),
+      );
+    };
+    void drawNg();
     toggle.addEventListener("click", async () => {
       toggle.disabled = true;
       try {

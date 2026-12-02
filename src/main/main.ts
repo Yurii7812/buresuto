@@ -7,7 +7,7 @@ import { atomicWrite, FsVaultIO } from "./fsio";
 import { DEFAULT_OCR, makeEngines, type OcrSettings } from "./ocr";
 import { DEFAULT_CROP, PaperStore, type CropSettings } from "./paperio";
 import { ShareServer } from "./share";
-import { AiConnect, type AiInfo } from "./aiconnect";
+import { AiConnect, normalizeDomain, type AiInfo, type NgrokSettings } from "./aiconnect";
 import { backupInfo, backupNow } from "./backup";
 import { randomBytes } from "node:crypto";
 import * as Phone from "./phone";
@@ -57,6 +57,8 @@ interface Config {
   /** AI につなぐ(2026-12-03)。鍵は 1 度作ったら変えない(このPCの中の URL が変わらないように) */
   aiToken?: string;
   aiConnect?: { on: boolean; outside: boolean };
+  /** URL を変わらないようにする ngrok の鍵とドメイン(2026-12-03) */
+  aiNgrok?: NgrokSettings | null;
   /** バックアップを置く所(2026-12-03。無ければ ~/BURESUTO-backup) */
   backupRoot?: string;
   /** 紙PKM の OCR(詳細設定) */
@@ -321,7 +323,19 @@ function registerIpc(): void {
     const c = await readConfig();
     const token = c.aiToken ?? randomBytes(18).toString("base64url");
     await writeConfig({ ...c, aiToken: token, aiConnect: { on: true, outside } });
-    return ai().start(token, outside);
+    return ai().start(token, outside, c.aiNgrok);
+  });
+  /** ngrok の鍵とドメインを覚える(null で消す)。つないでいれば、つなぎ直す */
+  ipcMain.handle("ai:setNgrok", async (_e, ng: NgrokSettings | null) => {
+    const c = await readConfig();
+    const v = ng && ng.authtoken.trim() && normalizeDomain(ng.domain) ? { authtoken: ng.authtoken.trim(), domain: normalizeDomain(ng.domain) } : null;
+    await writeConfig({ ...c, aiNgrok: v });
+    if (ai().info.on && c.aiToken) return ai().start(c.aiToken, c.aiConnect?.outside ?? true, v);
+    return ai().info;
+  });
+  ipcMain.handle("ai:ngrok", async () => {
+    const n = (await readConfig()).aiNgrok;
+    return n ? { domain: n.domain } : null; // 鍵は画面に戻さない
   });
   ipcMain.handle("ai:stop", async () => {
     const c = await readConfig();

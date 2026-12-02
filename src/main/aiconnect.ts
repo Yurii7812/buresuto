@@ -3,14 +3,22 @@
 // - 外: https://〜.trycloudflare.com/mcp/<鍵>(claude.ai・ChatGPT などのコネクタ。トンネルの URL は開くたびに変わる)
 // 鍵を知らないと入れない。道具を実際に動かすのは画面の側(exec)。
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, promises as fs } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import * as path from "node:path";
 import { handleMcp, type ToolExec } from "../core/mcp";
 
+/** URL を変わらないようにする(2026-12-03 利用者「url固定したい」): ngrok の無料のアカウントの鍵と、もらったドメイン */
+export interface NgrokSettings {
+  authtoken: string;
+  domain: string;
+}
+
 export interface AiInfo {
   on: boolean;
+  /** ngrok で開いている(URL が変わらない) */
+  fixed?: boolean;
   local: string | null;
   public: string | null;
   tunnelError?: string;
@@ -31,7 +39,7 @@ export class AiConnect {
     private onInfo: (i: AiInfo) => void,
   ) {}
 
-  async start(token: string, outside: boolean): Promise<AiInfo> {
+  async start(token: string, outside: boolean, ngrok?: NgrokSettings | null): Promise<AiInfo> {
     await this.stop();
     const http = createServer((req, res) => void this.serve(req, res, token));
     const listen = (port: number) =>
@@ -50,10 +58,10 @@ export class AiConnect {
     this.onInfo(this.info);
     if (outside) {
       try {
-        if (process.env.BURESUTO_TEST) throw new Error("試験ではトンネルを開かない");
-        const url = await this.openTunnel(port);
+        if (process.env.BURESUTO_TEST && !process.env.BURESUTO_TEST_TUNNEL) throw new Error("試験ではトンネルを開かない");
+        const url = ngrok ? await this.openNgrok(port, ngrok) : await this.openTunnel(port);
         await this.waitReachable(`${url}/mcp/${token}`);
-        this.info = { ...this.info, public: `${url}/mcp/${token}`, starting: false };
+        this.info = { ...this.info, public: `${url}/mcp/${token}`, starting: false, fixed: !!ngrok };
       } catch (e) {
         this.info = { ...this.info, tunnelError: (e as Error).message, starting: false };
       }
@@ -135,6 +143,56 @@ export class AiConnect {
     throw new Error("トンネルにつながりませんでした(少し待って、切ってからつなぎ直してください)");
   }
 
+  /** ngrok(URL が変わらない)。本体が無ければ公式から取ってくる。「started tunnel」の URL が出るまで待つ */
+  private async openNgrok(port: number, ng: NgrokSettings): Promise<string> {
+    const domain = normalizeDomain(ng.domain);
+    if (!domain) throw new Error("ngrok のドメインが空です");
+    if (!ng.authtoken.trim()) throw new Error("ngrok の Authtoken が空です");
+    const exe = process.platform === "win32" ? "ngrok.exe" : "ngrok";
+    let cmd = [path.join(this.binDir, exe), path.join(homedir(), ".local/bin", exe), path.join(homedir(), "bin", exe), `/usr/local/bin/${exe}`, `/usr/bin/${exe}`, `/snap/bin/${exe}`, `/opt/homebrew/bin/${exe}`].find((f) => existsSync(f));
+    if (!cmd) cmd = await downloadNgrok(this.binDir);
+    return new Promise((ok, ng2) => {
+      let done = false, last = "";
+      const p = spawn(cmd!, ["http", `http://127.0.0.1:${port}`, `--url=https://${domain}`, `--authtoken=${ng.authtoken.trim()}`, "--log=stdout", "--log-format=json"], { stdio: ["ignore", "pipe", "pipe"] });
+      this.tunnel = p;
+      const timer = setTimeout(() => finish(new Error("ngrok の URL が出ませんでした" + (last ? `(${last})` : ""))), 30000);
+      const finish = (e: Error | null, url?: string) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        if (e) ng2(e);
+        else ok(url!);
+      };
+      let buf = "";
+      const look = (b: Buffer) => {
+        buf += b.toString();
+        const lines = buf.split("\n");
+        buf = lines.pop() ?? "";
+        for (const l of lines) {
+          let j: { msg?: string; url?: string; err?: string; lvl?: string };
+          try {
+            j = JSON.parse(l);
+          } catch {
+            if (/ERR_NGROK|authentication failed|ERROR/i.test(l)) last = l.trim().slice(0, 200);
+            continue;
+          }
+          if (j.msg === "started tunnel" && j.url) finish(null, j.url.replace(/\/$/, ""));
+          else if (j.err && j.err !== "<nil>") last = String(j.err).split("\n")[0].slice(0, 200);
+        }
+      };
+      p.stdout?.on("data", look);
+      p.stderr?.on("data", look);
+      p.on("error", (e) => finish(new Error("ngrok を動かせませんでした: " + e.message)));
+      p.on("exit", () => {
+        finish(new Error("ngrok が止まりました" + (last ? `: ${last}` : "")));
+        if (this.tunnel === p && this.info.public) {
+          this.info = { ...this.info, public: null, tunnelError: "ngrok が切れました" };
+          this.onInfo(this.info);
+        }
+      });
+    });
+  }
+
   /** cloudflared の一時的なトンネル(アカウント不要)。URL が出るまで待つ */
   private openTunnel(port: number): Promise<string> {
     const exe = process.platform === "win32" ? "cloudflared.exe" : "cloudflared";
@@ -169,4 +227,31 @@ export class AiConnect {
       });
     });
   }
+}
+
+/** 「https://abc.ngrok-free.app/」なども「abc.ngrok-free.app」に */
+export function normalizeDomain(d: string): string {
+  return d.trim().replace(/^https?:\/\//, "").replace(/\/.*$/, "").toLowerCase();
+}
+
+/** ngrok の公式の配布(equinox)から、この PC 用の本体を binDir に取ってくる(Linux。初回だけ) */
+async function downloadNgrok(binDir: string): Promise<string> {
+  const arch = process.arch === "x64" ? "amd64" : process.arch === "arm64" ? "arm64" : null;
+  if (process.platform !== "linux" || !arch) throw new Error("この環境では ngrok を自動で入れられません。https://ngrok.com/download から入れてください");
+  const res = await fetch(`https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-linux-${arch}.tgz`, { signal: AbortSignal.timeout(120000) });
+  if (!res.ok) throw new Error(`ngrok をダウンロードできませんでした(HTTP ${res.status})`);
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.length < 1024 * 1024) throw new Error("ngrok のダウンロードが途中で切れました");
+  await fs.mkdir(binDir, { recursive: true });
+  const tgz = path.join(binDir, "ngrok.tgz");
+  await fs.writeFile(tgz, buf);
+  await new Promise<void>((ok, ng) => {
+    const t = spawn("tar", ["-xzf", tgz, "-C", binDir, "ngrok"], { stdio: "ignore" });
+    t.on("error", ng);
+    t.on("exit", (c) => (c === 0 ? ok() : ng(new Error("ngrok を展開できませんでした"))));
+  });
+  await fs.rm(tgz, { force: true });
+  const exe = path.join(binDir, "ngrok");
+  await fs.chmod(exe, 0o755);
+  return exe;
 }

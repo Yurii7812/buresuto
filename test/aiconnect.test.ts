@@ -197,3 +197,53 @@ describe("入口(HTTP)", () => {
     expect(s.info.on).toBe(false);
   });
 });
+
+describe("URL を変わらないようにする(ngrok)", () => {
+  it("ngrok の鍵とドメインで開き、ngrok が出した URL が答えるまで待ってから見せる。fixed になる", async () => {
+    const { writeFileSync, chmodSync, readFileSync } = await import("node:fs");
+    const path = await import("node:path");
+    const { AiConnect, normalizeDomain } = await import("../src/main/aiconnect");
+    expect(normalizeDomain(" https://Abc-1.ngrok-free.app/ ")).toBe("abc-1.ngrok-free.app");
+    // ngrok のふり: 受け取った引数を書き残し、「started tunnel」と、転送先(このPCの入口)をそのまま URL として出す
+    const log = path.join(t.dir, "args.txt");
+    const fake = path.join(t.dir, "ngrok");
+    writeFileSync(fake, `#!/bin/sh\necho "$@" > ${JSON.stringify(log)}\necho '{"lvl":"info","msg":"starting web service"}'\necho "{\\"lvl\\":\\"info\\",\\"msg\\":\\"started tunnel\\",\\"url\\":\\"$2\\"}"\nexec sleep 30\n`);
+    chmodSync(fake, 0o755);
+    process.env.BURESUTO_TEST = "1";
+    process.env.BURESUTO_TEST_TUNNEL = "1";
+    const s = new AiConnect(t.dir, "0.3.0", async () => ({ text: "ok" }), () => {});
+    try {
+      const info = await s.start("tok123", true, { authtoken: "AUTH", domain: "abc.ngrok-free.app" });
+      expect(info.tunnelError).toBeUndefined();
+      expect(info.fixed).toBe(true);
+      expect(info.public).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp\/tok123$/);
+      const args = readFileSync(log, "utf8");
+      expect(args).toContain("--url=https://abc.ngrok-free.app");
+      expect(args).toContain("--authtoken=AUTH");
+      expect(args).toContain("--log-format=json");
+    } finally {
+      await s.stop();
+      delete process.env.BURESUTO_TEST_TUNNEL;
+    }
+  });
+  it("ngrok がすぐ止まったら(鍵が違うなど)、その理由を tunnelError に", async () => {
+    const { writeFileSync, chmodSync } = await import("node:fs");
+    const path = await import("node:path");
+    const { AiConnect } = await import("../src/main/aiconnect");
+    const fake = path.join(t.dir, "ngrok");
+    writeFileSync(fake, `#!/bin/sh\necho '{"lvl":"eror","msg":"failed to start","err":"authentication failed: The authtoken you specified is invalid."}'\nexit 1\n`);
+    chmodSync(fake, 0o755);
+    process.env.BURESUTO_TEST = "1";
+    process.env.BURESUTO_TEST_TUNNEL = "1";
+    const s = new AiConnect(t.dir, "0.3.0", async () => ({ text: "ok" }), () => {});
+    try {
+      const info = await s.start("tok123", true, { authtoken: "BAD", domain: "abc.ngrok-free.app" });
+      expect(info.public).toBeNull();
+      expect(info.tunnelError).toContain("authtoken you specified is invalid");
+      expect(info.local).toBeTruthy(); // このPCの中はつながる
+    } finally {
+      await s.stop();
+      delete process.env.BURESUTO_TEST_TUNNEL;
+    }
+  });
+});
