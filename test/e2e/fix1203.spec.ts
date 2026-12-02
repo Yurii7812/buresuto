@@ -170,7 +170,7 @@ test("日記の本文リンクは1クリックでボードを開き、アプリ�
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.waitForSelector(".canvas");
   const originalURL = page.url();
-  await page.locator(".node.t-note", { hasText: "日記" }).dblclick();
+  await page.locator(".node.t-note", { hasText: "日記" }).click();
   const link = page.locator(".popup.expanded .ProseMirror a[href='board00001.md']");
   await expect(link).toBeVisible();
   await link.click();
@@ -178,4 +178,22 @@ test("日記の本文リンクは1クリックでボードを開き、アプリ�
   await expect(page.locator(".popup.expanded")).toHaveCount(0);
   await expect(page.locator(".linkbubble")).toHaveCount(0);
   expect(page.url()).toBe(originalURL);
+});
+
+
+test("チェックリストの表示中のリンクも1クリックでボードに移る", async () => {
+  await app.close();
+  writeFileSync(path.join(vault, "root.md"), "---\nid: root\ntitle: ホーム\ntype: group\ncreated: 2026-12-03T00:00:00+09:00\nupdated: 2026-12-03T00:00:00+09:00\nmembers:\n  - { id: chk0000001, x: 200, y: 150 }\n  - { id: board00001, x: 600, y: 150 }\n---\n");
+  writeFileSync(path.join(vault, "chk0000001.md"), "---\nid: chk0000001\ntitle: チェック\ntype: note\ncreated: 2026-12-03T00:00:00+09:00\nupdated: 2026-12-03T00:00:00+09:00\nkind: check\n---\n* [ ] [関連するボード](board00001.md)\n");
+  writeFileSync(path.join(vault, "board00001.md"), "---\nid: board00001\ntitle: リンク先ボード\ntype: group\ncreated: 2026-12-03T00:00:00+09:00\nupdated: 2026-12-03T00:00:00+09:00\nmembers:\n  - { id: child00001, x: 0, y: 0 }\n---\n");
+  writeFileSync(path.join(vault, "child00001.md"), "---\nid: child00001\ntitle: チェックから移動した先\ntype: text\ncreated: 2026-12-03T00:00:00+09:00\nupdated: 2026-12-03T00:00:00+09:00\n---\n");
+  app = await electron.launch({ args: HEADLESS_ARGS, env: { ...headlessEnv(), BURESUTO_VAULT: vault, BURESUTO_USERDATA: userData, BURESUTO_TEST: "1" } });
+  page = await app.firstWindow();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.waitForSelector(".canvas");
+  const url = page.url();
+  await page.locator(".cv-body a[href='board00001.md']").click();
+  await expect(page.locator(".canvas .node", { hasText: "チェックから移動した先" })).toBeVisible();
+  expect(page.url()).toBe(url);
+  expect(body()).toContain("[ ]");
 });
