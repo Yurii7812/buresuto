@@ -58,6 +58,16 @@ describe("MCP の受け答え", () => {
   });
 });
 
+describe("AI への最初の説明", () => {
+  it("作業の前に AI操作マニュアルを読むこと・「BURESUTOの修正」の意味(開いている修正をやる)を伝える(2026-12-03 修正21)", async () => {
+    const { AI_INSTRUCTIONS } = await import("../src/core/aitools");
+    expect(AI_INSTRUCTIONS).toContain("AI操作マニュアル");
+    expect(AI_INSTRUCTIONS).toContain("BURESUTOの修正をやっておいて");
+    expect(AI_INSTRUCTIONS).toContain("AI向け：ここから読む");
+    expect(AI_INSTRUCTIONS).toContain("AIの対応:");
+  });
+});
+
 describe("AI の道具", () => {
   it("木を 1 回で足す: 鍵で線を結び、画像は取ってきて画像のノードに。1 回の Ctrl+Z で全部戻る", async () => {
     const hub = v.create({ type: "text", title: "数珠", group: ROOT_ID, x: 0, y: 0 });
