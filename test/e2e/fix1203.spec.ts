@@ -157,3 +157,25 @@ test("更新管理との連絡: status.json(pid・版・保管フォルダ・操
   expect(Object.values(Object.fromEntries(readdirSync(vault).filter((n) => n.endsWith(".md")).map((n) => [n, readFileSync(path.join(vault, n), "utf8")]))).some((s) => s.includes("終わる前に書いた文字"))).toBe(true);
   expect(t0).toBeLessThanOrEqual(Date.now());
 });
+
+
+test("日記の本文リンクは1クリックでボードを開き、アプリのページは移動しない", async () => {
+  await app.close();
+  writeFileSync(path.join(vault, "root.md"), "---\nid: root\ntitle: ホーム\ntype: group\ncreated: 2026-12-03T00:00:00+09:00\nupdated: 2026-12-03T00:00:00+09:00\nmembers:\n  - { id: diary00001, x: 0, y: 0 }\n  - { id: board00001, x: 300, y: 0 }\n---\n");
+  writeFileSync(path.join(vault, "diary00001.md"), "---\nid: diary00001\ntitle: 日記\ntype: note\ncreated: 2026-12-03T00:00:00+09:00\nupdated: 2026-12-03T00:00:00+09:00\n---\n[関連する記録](board00001.md)\n");
+  writeFileSync(path.join(vault, "board00001.md"), "---\nid: board00001\ntitle: リンク先ボード\ntype: group\ncreated: 2026-12-03T00:00:00+09:00\nupdated: 2026-12-03T00:00:00+09:00\nmembers:\n  - { id: child00001, x: 0, y: 0 }\n---\n");
+  writeFileSync(path.join(vault, "child00001.md"), "---\nid: child00001\ntitle: リンク先の中身\ntype: text\ncreated: 2026-12-03T00:00:00+09:00\nupdated: 2026-12-03T00:00:00+09:00\n---\n");
+  app = await electron.launch({ args: HEADLESS_ARGS, env: { ...headlessEnv(), BURESUTO_VAULT: vault, BURESUTO_USERDATA: userData, BURESUTO_TEST: "1" } });
+  page = await app.firstWindow();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.waitForSelector(".canvas");
+  const originalURL = page.url();
+  await page.locator(".node.t-note", { hasText: "日記" }).dblclick();
+  const link = page.locator(".popup.expanded .ProseMirror a[href='board00001.md']");
+  await expect(link).toBeVisible();
+  await link.click();
+  await expect(page.locator(".canvas .node", { hasText: "リンク先の中身" })).toBeVisible();
+  await expect(page.locator(".popup.expanded")).toHaveCount(0);
+  await expect(page.locator(".linkbubble")).toHaveCount(0);
+  expect(page.url()).toBe(originalURL);
+});
