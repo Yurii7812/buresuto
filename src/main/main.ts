@@ -7,6 +7,8 @@ import { atomicWrite, FsVaultIO } from "./fsio";
 import { DEFAULT_OCR, makeEngines, type OcrSettings } from "./ocr";
 import { DEFAULT_CROP, PaperStore, type CropSettings } from "./paperio";
 import { ShareServer } from "./share";
+import { AiConnect, type AiInfo } from "./aiconnect";
+import { randomBytes } from "node:crypto";
 import * as Phone from "./phone";
 import type { BoardState } from "../core/session";
 
@@ -51,6 +53,9 @@ interface Config {
   lastFolder?: string;
   theme?: "system" | "light" | "dark";
   reversed?: boolean;
+  /** AI につなぐ(2026-12-03)。鍵は 1 度作ったら変えない(このPCの中の URL が変わらないように) */
+  aiToken?: string;
+  aiConnect?: { on: boolean; outside: boolean };
   /** 紙PKM の OCR(詳細設定) */
   ocr?: Partial<OcrSettings>;
   paperCrop?: Partial<CropSettings>;
@@ -279,6 +284,38 @@ function registerIpc(): void {
     }
     return out;
   });
+  // AI につなぐ(2026-12-03): MCP の入口。道具は画面の側で動かす(ai:call → ai:result)
+  ipcMain.handle("ai:start", async (_e, outside: boolean) => {
+    const c = await readConfig();
+    const token = c.aiToken ?? randomBytes(18).toString("base64url");
+    await writeConfig({ ...c, aiToken: token, aiConnect: { on: true, outside } });
+    return ai().start(token, outside);
+  });
+  ipcMain.handle("ai:stop", async () => {
+    const c = await readConfig();
+    await writeConfig({ ...c, aiConnect: { on: false, outside: c.aiConnect?.outside ?? true } });
+    await ai().stop();
+    return ai().info;
+  });
+  ipcMain.handle("ai:info", () => ai().info);
+  ipcMain.on("ai:result", (_e, r: { id: number; text: string; isError?: boolean }) => {
+    const w = aiWaiting.get(r.id);
+    if (w) (aiWaiting.delete(r.id), w({ text: r.text, isError: r.isError }));
+  });
+  /** AI が渡した URL の画像を取ってきて添付にする */
+  ipcMain.handle("ai:fetchImage", async (_e, url: string) => {
+    if (!/^https?:\/\//.test(url)) throw new Error("http(s) の URL だけ");
+    const res = await net.fetch(url, { headers: { "user-agent": "BURESUTO (note app; image for the user's board)" }, signal: AbortSignal.timeout(30000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const type = res.headers.get("content-type") ?? "";
+    if (!/^image\//.test(type)) throw new Error(`not an image (${type || "unknown type"})`);
+    const data = new Uint8Array(await res.arrayBuffer());
+    if (data.length > 15 * 1024 * 1024) throw new Error("image is too large (max 15MB)");
+    const ext = ({ "image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif", "image/webp": ".webp", "image/svg+xml": ".svg", "image/avif": ".avif" } as Record<string, string>)[type.split(";")[0].trim()] ?? "";
+    let name = decodeURIComponent(new URL(res.url || url).pathname.split("/").pop() || "image").replace(/[^\p{L}\p{N}._-]+/gu, "_").slice(-80) || "image";
+    if (ext && !/\.(jpe?g|png|gif|webp|svg|avif)$/i.test(name)) name += ext;
+    return { rel: await needIO().saveAttachment(name, data), name };
+  });
   ipcMain.handle("share:start", (_e, title: string, initial?: BoardState) => share().start(title, initial));
   ipcMain.handle("share:stop", () => share().stop());
   ipcMain.handle("share:info", () => share().info);
@@ -379,9 +416,29 @@ async function checkUpdates(): Promise<void> {
 }
 app.on("window-all-closed", () => {
   if (shareServer?.running) void shareServer.stop();
+  void aiServer?.stop();
   app.quit();
 });
 let shareServer: ShareServer | null = null;
 function share(): ShareServer {
   return (shareServer ??= new ShareServer(path.join(app.getPath("userData"), "bin"), path.join(__dirname, "../web")));
+}
+
+let aiServer: AiConnect | null = null;
+const aiWaiting = new Map<number, (r: { text: string; isError?: boolean }) => void>();
+let aiSeq = 0;
+function ai(): AiConnect {
+  return (aiServer ??= new AiConnect(
+    path.join(app.getPath("userData"), "bin"),
+    app.getVersion(),
+    (name, args) =>
+      new Promise((ok) => {
+        if (!win || win.isDestroyed()) return ok({ text: "BURESUTO の窓が開いていません", isError: true });
+        const id = ++aiSeq;
+        const t = setTimeout(() => (aiWaiting.delete(id), ok({ text: "BURESUTO did not answer in time", isError: true })), 90000);
+        aiWaiting.set(id, (r) => (clearTimeout(t), ok(r)));
+        win.webContents.send("ai:call", { id, name, args });
+      }),
+    (i: AiInfo) => win?.webContents.send("ai:info", i),
+  ));
 }

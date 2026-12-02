@@ -1,6 +1,8 @@
 // 画面(renderer)に渡す、限られた API
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 
+type AiInfoView = { on: boolean; local: string | null; public: string | null; tunnelError?: string; starting?: boolean };
+
 const api = {
   getConfig: () => ipcRenderer.invoke("config:get"),
   setConfig: (patch: Record<string, unknown>) => ipcRenderer.invoke("config:set", patch),
@@ -31,6 +33,22 @@ const api = {
   phoneKinds: (kinds: string[]): Promise<boolean> => ipcRenderer.invoke("phone:kinds", kinds),
   phoneTasksDone: (ids: string[]): Promise<boolean> => ipcRenderer.invoke("phone:tasksDone", ids),
   phoneSavePapers: (list: { name: string; data: Uint8Array }[]): Promise<string[]> => ipcRenderer.invoke("phone:savePapers", list),
+  // AI につなぐ(2026-12-03)
+  aiStart: (outside: boolean): Promise<AiInfoView> => ipcRenderer.invoke("ai:start", outside),
+  aiStop: (): Promise<AiInfoView> => ipcRenderer.invoke("ai:stop"),
+  aiInfo: (): Promise<AiInfoView> => ipcRenderer.invoke("ai:info"),
+  aiFetchImage: (url: string): Promise<{ rel: string; name: string }> => ipcRenderer.invoke("ai:fetchImage", url),
+  onAiInfo: (fn: (i: AiInfoView) => void) => ipcRenderer.on("ai:info", (_e, i) => fn(i)),
+  onAiCall: (fn: (c: { id: number; name: string; args: Record<string, unknown> }) => Promise<{ text: string; isError?: boolean }>) =>
+    ipcRenderer.on("ai:call", async (_e, c) => {
+      let r: { text: string; isError?: boolean };
+      try {
+        r = await fn(c);
+      } catch (e) {
+        r = { text: (e as Error).message, isError: true };
+      }
+      ipcRenderer.send("ai:result", { id: c.id, ...r });
+    }),
   shareStart: (title: string, initial?: unknown) => ipcRenderer.invoke("share:start", title, initial),
   shareStop: () => ipcRenderer.invoke("share:stop"),
   shareInfo: () => ipcRenderer.invoke("share:info"),

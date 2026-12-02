@@ -20,6 +20,7 @@ import { languageOfBrowser, localizedShortcuts, PT, setLanguage, T } from "./str
 import { PaperView } from "./paperview";
 import { paperStore } from "./paperstore";
 import { cardTip, closeDrawMenu, DEFAULT_CONFIG, drawLabel, drawMenuOpen, openDrawMenu, runDraw, type DrawConfig, type DrawKind } from "./tarot";
+import { AiBridge } from "./ai";
 import { api, askText, closeMenu, h, menuOpen, showMenu, svg, toast, type MenuItem } from "./ui";
 import { parseInvite, SharedClient, type Me } from "./shared";
 import { PhoneSync } from "./phonesync";
@@ -76,6 +77,8 @@ interface Config {
   image?: Partial<ImageOpts>;
   /** 束ねたときに題にする文字の背景の色(0 = しない。無ければ赤 = 1。2026-11-26 修正13) */
   groupTitleFill?: number;
+  /** AI につなぐ(2026-12-03) */
+  aiConnect?: { on: boolean; outside: boolean };
 }
 /** 線の種類のいつもの色の初期値(2026-11-25 利用者の設定から): 矢印 6・点線 4・両矢印 1・部分と全体 5・通常の線は色なし */
 const DEFAULT_EDGE_COLORS: Record<string, number> = { arrow: 6, dashed: 4, double: 1, part: 5 };
@@ -241,6 +244,7 @@ class App {
     });
     api().onFlush(() => this.flushAll());
     await api().watch();
+    void this.ai.init(this.config.aiConnect).catch((e) => toast((e as Error).message));
     const isGroup = (id: string) => this.vault.get(id)?.type === "group";
     const locs = (a: unknown[] | undefined) => (a ?? []).map(toLoc).filter((l): l is Loc => !!l && isGroup(l.g));
     const isNote = (id: string | undefined) => !!id && this.vault.get(id)?.type === "note";
@@ -1949,6 +1953,12 @@ class App {
   private sharedPeople: HTMLElement | null = null;
   private sharedInvite: { invite: string | null; lanInvite: string | null; code: string; tunnelError?: string } | null = null;
 
+  /** AI につなぐ(2026-12-03): 道具の呼び出しは、今の保管フォルダと、今見ているボードの本当の大きさで動かす */
+  readonly ai = new AiBridge(
+    () => this.vault,
+    () => this.canvas ?? null,
+  );
+
   private shareMenu(): void {
     const el = document.querySelector(".tbtn.share-btn") as HTMLElement | null;
     const r = el?.getBoundingClientRect();
@@ -1958,12 +1968,14 @@ class App {
           ...(this.shared.host ? [{ label: T.shareShowInvite, action: () => this.showInvite() }] : []),
           { label: this.shared.host ? T.shareEnd : T.shareLeave, desc: this.shared.host ? T.shareEndDesc : T.shareLeaveDesc, danger: true, action: () => void this.endShared() },
           { separator: true, label: "" },
+          { label: T.aiMenu, desc: T.aiMenuDesc, action: () => this.ai.showDialog() },
           { label: T.shareMe, action: () => void this.editMe() },
         ]
       : [
           { label: T.shareStart, desc: T.shareStartDesc, action: () => void this.startShare() },
           { label: T.shareJoin, desc: T.shareJoinDesc, action: () => void this.joinShare() },
           { separator: true, label: "" },
+          { label: T.aiMenu, desc: T.aiMenuDesc, action: () => this.ai.showDialog() },
           { label: T.shareMe, action: () => void this.editMe() },
         ];
     showMenu(r?.left ?? 200, (r?.bottom ?? 40) + 2, items);

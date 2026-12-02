@@ -1,0 +1,435 @@
+// AI につなぐ(2026-12-03 利用者「AIにコネクトして、そのまま全部操作できるように」「エージェントじゃなくても」
+// 「画像とかもぽんって」「AIが適宜色んなところに入れられるように」。範囲は保管フォルダ全部)。
+// MCP の道具の中身。画面にも Electron にも依存しない(試験は一時的な Vault で)。
+// 1 回の道具の呼び出し = 1 回の Ctrl+Z で戻る。
+import { tidyLayout, TIDY_DEFAULTS, type TidyItem } from "./tidy";
+import { LINK_KINDS, ROOT_ID, type LinkKind, type TDNode } from "./types";
+import type { Vault } from "./vault";
+
+export interface AiHost {
+  v: Vault;
+  /** その物の、そのボードでの大きさ(画面に出ていれば本物、無ければ見積もり) */
+  size(group: string, id: string): { w: number; h: number };
+  /** URL の画像を取ってきて添付にする。保管フォルダの中の場所(assets/…)を返す */
+  fetchImage(url: string): Promise<{ rel: string; name: string }>;
+}
+
+export const COLOR_NAMES = ["", "red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"];
+
+/** サーバーが最初に AI へ渡す説明 */
+export const AI_INSTRUCTIONS = `BURESUTO is the user's note app: an infinite-canvas brainstorming board (like a mind map).
+- Everything lives in "boards" (= groups). The top board is "root" (ホーム). A board can contain items and other boards (nested).
+- Item types: "text" (a short label written directly on the canvas — the most common), "note" (a card with a title and a longer markdown body), "board" (a sub-board), and images (a text item with an attached image file).
+- Items are connected by lines (links). Lines make the structure; the user's boards are usually trees/maps around a central item.
+- Colors 1-8 = red, orange, yellow, green, teal, blue, purple, pink. "fill" is the background color of the text; the user marks genre/category headings with fill 4 (green) and the main hub with fill 1 (red). "color" is the text color.
+- The user writes in Japanese. Write new content in Japanese unless asked otherwise.
+- Start with list_boards or search, then read_board before changing a board. Prefer add_items with links so new knowledge hangs off the right existing item; images: give image_url (a direct link to a .jpg/.png, e.g. from Wikimedia upload.wikimedia.org).
+- Every tool call is one undo step for the user (Ctrl+Z). Do not delete or move the user's items unless asked.`;
+
+type Json = Record<string, unknown>;
+const S = (d: string) => ({ type: "string", description: d });
+const N = (d: string) => ({ type: "number", description: d });
+
+export const AI_TOOLS: { name: string; description: string; inputSchema: Json; readOnly?: boolean }[] = [
+  {
+    name: "list_boards",
+    description: "List all boards (groups) as a tree: id, title, number of items. Start here to find where things are.",
+    inputSchema: { type: "object", properties: {} },
+    readOnly: true,
+  },
+  {
+    name: "search",
+    description: "Full-text search over all items (titles and note bodies). Returns ids, titles, types and the boards they are in.",
+    inputSchema: { type: "object", properties: { query: S("words to search for") }, required: ["query"] },
+    readOnly: true,
+  },
+  {
+    name: "read_board",
+    description: "Read one board: every item (id, type, title, colors, position x/y = top-left, size w/h, image file) and every line between them. Use board_id \"root\" for the home board.",
+    inputSchema: { type: "object", properties: { board_id: S("board id"), include_bodies: { type: "boolean", description: "also return note bodies (default false: first 200 chars)" } }, required: ["board_id"] },
+    readOnly: true,
+  },
+  {
+    name: "read_item",
+    description: "Read one item fully: title, body, colors, the boards it is in, its lines.",
+    inputSchema: { type: "object", properties: { id: S("item id") }, required: ["id"] },
+    readOnly: true,
+  },
+  {
+    name: "add_items",
+    description:
+      "Add items (and lines) to a board in one step. Each item may have a `key` so lines and `inside` can refer to it before it has an id. " +
+      "Lines may connect new items (by key) and existing items (by id). Images: set image_url (the image is downloaded and shown on the canvas; title is its caption/file name). " +
+      "Positions are optional: without x/y the new items are placed next to what they are linked to, then laid out neatly (radially around their hub). Returns the new ids.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        board_id: S("the board to add to (\"root\" = home)"),
+        items: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              key: S("your own temporary name for this item, used by links/inside"),
+              type: { type: "string", enum: ["text", "note", "board"], description: "default text" },
+              title: S("the text (for text items), or the title (note/board)"),
+              body: S("markdown body (note only)"),
+              fill: N("background color 1-8 (4 = green for genre headings)"),
+              color: N("text color 1-8"),
+              image_url: S("http(s) URL of an image to download and show"),
+              inside: S("put this item inside another board instead: a key of a new board item, or an existing board id"),
+              x: N("left (optional)"),
+              y: N("top (optional)"),
+            },
+          },
+        },
+        links: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: { from: S("key or id"), to: S("key or id"), kind: { type: "string", enum: LINK_KINDS }, label: S("text on the line (optional)") },
+            required: ["from", "to"],
+          },
+        },
+        layout: { type: "string", enum: ["new", "all", "none"], description: "after adding: lay out only the new items (default), the whole board, or nothing" },
+      },
+      required: ["board_id", "items"],
+    },
+  },
+  {
+    name: "update_items",
+    description: "Change existing items: title, body (notes), fill/color (0 = none).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        updates: {
+          type: "array",
+          items: { type: "object", properties: { id: S("item id"), title: S("new text/title"), body: S("new body (note)"), fill: N("0-8"), color: N("0-8") }, required: ["id"] },
+        },
+      },
+      required: ["updates"],
+    },
+  },
+  {
+    name: "link",
+    description: "Add lines between existing items (or change their kind/label), or remove lines.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        add: { type: "array", items: { type: "object", properties: { from: S("id"), to: S("id"), kind: { type: "string", enum: LINK_KINDS }, label: S("text on the line") }, required: ["from", "to"] } },
+        remove: { type: "array", items: { type: "object", properties: { a: S("id"), b: S("id") }, required: ["a", "b"] } },
+      },
+    },
+  },
+  {
+    name: "move_items",
+    description: "Move items from one board into another board (e.g. to group background knowledge into a sub-board).",
+    inputSchema: { type: "object", properties: { ids: { type: "array", items: { type: "string" } }, from_board: S("board they are in now"), to_board: S("destination board") }, required: ["ids", "from_board", "to_board"] },
+  },
+  {
+    name: "delete_items",
+    description: "Delete items (they go to the vault's trash and can be restored with Ctrl+Z). Only when the user asks.",
+    inputSchema: { type: "object", properties: { ids: { type: "array", items: { type: "string" } } }, required: ["ids"] },
+  },
+  {
+    name: "tidy",
+    description: "Lay out a board neatly: tree-like boards become radial around the central item, with no crossing lines or overlapping text. Optionally only some items.",
+    inputSchema: { type: "object", properties: { board_id: S("board id"), ids: { type: "array", items: { type: "string" }, description: "only these (default: all)" } }, required: ["board_id"] },
+  },
+];
+
+class ToolError extends Error {}
+const need = (c: unknown, m: string): void => {
+  if (!c) throw new ToolError(m);
+};
+const str = (x: unknown): string | undefined => (typeof x === "string" ? x : undefined);
+const num = (x: unknown): number | undefined => (typeof x === "number" && Number.isFinite(x) ? x : undefined);
+const col = (x: unknown): number | undefined => {
+  const n = num(x);
+  return n === undefined ? undefined : Math.max(0, Math.min(8, Math.round(n)));
+};
+const typeName = (n: TDNode): string => (n.type === "group" ? "board" : n.file ? "image" : n.type);
+
+function boardOf(v: Vault, id: unknown): string {
+  const b = str(id) ?? "";
+  const g = v.get(b);
+  need(g, `board not found: ${b}`);
+  need(g!.type === "group", `not a board: ${b} (${typeName(g!)})`);
+  return b;
+}
+
+function brief(v: Vault, n: TDNode) {
+  return { id: n.id, type: typeName(n), title: n.title, boards: v.parentsOf(n.id) };
+}
+
+/** 道具を 1 つ動かす。結果は AI に返す JSON(の文字列) */
+export async function runAiTool(host: AiHost, name: string, args: Json): Promise<{ text: string; isError?: boolean; changed?: string }> {
+  try {
+    const r = await run(host, name, args ?? {});
+    return { text: JSON.stringify(r.out, null, 1), changed: r.changed };
+  } catch (e) {
+    return { text: (e as Error).message, isError: true };
+  }
+}
+
+async function run(host: AiHost, name: string, a: Json): Promise<{ out: unknown; changed?: string }> {
+  const v = host.v;
+  switch (name) {
+    case "list_boards": {
+      const seen = new Set<string>();
+      const walk = (id: string): Json => {
+        seen.add(id);
+        const g = v.get(id)!;
+        const kids = v.membersOf(id).filter((m) => v.get(m.id)?.type === "group" && !seen.has(m.id));
+        return { id, title: id === ROOT_ID ? "ホーム (root)" : g.title, items: v.itemsOf(id).length, ...(kids.length ? { boards: kids.map((k) => walk(k.id)) } : {}) };
+      };
+      return { out: walk(ROOT_ID) };
+    }
+    case "search": {
+      const q = str(a.query) ?? "";
+      need(q.trim(), "query is empty");
+      return { out: v.index.search(q, 40).map((id) => v.get(id)).filter((n): n is TDNode => !!n).map((n) => ({ ...brief(v, n), ...(n.body ? { body: n.body.slice(0, 160) } : {}) })) };
+    }
+    case "read_board": {
+      const b = boardOf(v, a.board_id);
+      const full = a.include_bodies === true;
+      const items = v.itemsOf(b).map((m) => {
+        const n = v.get(m.id);
+        if (!n) return null;
+        const sz = host.size(b, m.id);
+        const o: Json = { id: n.id, type: typeName(n), title: n.title, x: Math.round(m.x), y: Math.round(m.y), w: Math.round(sz.w), h: Math.round(sz.h) };
+        if (n.fill) o.fill = n.fill;
+        if (n.color) o.color = n.color;
+        if (n.file) o.file = n.file;
+        if (m.ref) o.quoted_from_elsewhere = true;
+        if (n.body) o.body = full ? n.body : n.body.slice(0, 200);
+        if (n.type === "group") o.items_inside = v.itemsOf(n.id).length;
+        return o;
+      }).filter(Boolean);
+      const here = new Set(v.itemsOf(b).map((m) => m.id));
+      const lines: Json[] = [];
+      for (const id of here)
+        for (const l of v.get(id)?.links ?? [])
+          if (here.has(l.to)) lines.push({ from: id, to: l.to, ...(l.kind !== "line" ? { kind: l.kind } : {}), ...(l.label ? { label: l.label } : {}) });
+      const g = v.get(b)!;
+      return { out: { id: b, title: b === ROOT_ID ? "ホーム" : g.title, in_boards: v.parentsOf(b), items, lines } };
+    }
+    case "read_item": {
+      const n = v.get(str(a.id) ?? "");
+      need(n, `item not found: ${a.id}`);
+      return { out: { ...brief(v, n!), body: n!.body, fill: n!.fill ?? 0, color: n!.color, file: n!.file, lines_out: n!.links, lines_in: v.backlinksOf(n!.id) } };
+    }
+    case "add_items":
+      return addItems(host, a);
+    case "update_items": {
+      const ups = Array.isArray(a.updates) ? (a.updates as Json[]) : [];
+      need(ups.length, "updates is empty");
+      for (const u of ups) need(v.get(str(u.id) ?? ""), `item not found: ${u.id}`);
+      v.tx(() => {
+        for (const u of ups) {
+          const p: { title?: string; body?: string; color?: number; fill?: number } = {};
+          if (str(u.title) !== undefined) p.title = str(u.title);
+          if (str(u.body) !== undefined) p.body = str(u.body);
+          if (col(u.color) !== undefined) p.color = col(u.color);
+          if (col(u.fill) !== undefined) p.fill = col(u.fill);
+          v.update(str(u.id)!, p);
+        }
+      });
+      return { out: { updated: ups.length }, changed: `${ups.length} 個を直しました` };
+    }
+    case "link": {
+      const add = Array.isArray(a.add) ? (a.add as Json[]) : [];
+      const rm = Array.isArray(a.remove) ? (a.remove as Json[]) : [];
+      for (const l of add) need(v.get(str(l.from) ?? "") && v.get(str(l.to) ?? ""), `item not found: ${l.from} or ${l.to}`);
+      v.tx(() => {
+        for (const l of add) putLink(v, str(l.from)!, str(l.to)!, l.kind, str(l.label));
+        for (const l of rm) v.removeLink(str(l.a) ?? "", str(l.b) ?? "");
+      });
+      return { out: { added: add.length, removed: rm.length }, changed: `線を ${add.length + rm.length} 本直しました` };
+    }
+    case "move_items": {
+      const from = boardOf(v, a.from_board), to = boardOf(v, a.to_board);
+      const ids = (Array.isArray(a.ids) ? a.ids : []).map(String);
+      for (const id of ids) need(v.itemPos(from, id), `not in board ${from}: ${id}`);
+      // 並びはそのまま、移す先の今の物の右へ
+      const ext = extent(host, to);
+      const ps = ids.map((id) => v.itemPos(from, id)!);
+      const ox = Math.min(...ps.map((p) => p.x)), oy = Math.min(...ps.map((p) => p.y));
+      v.tx(() => ids.forEach((id, i) => v.moveToGroup(from, to, id, Math.round(ps[i].x - ox + ext.x1 + 80), Math.round(ps[i].y - oy + ext.y0))));
+      return { out: { moved: ids.length }, changed: `${ids.length} 個を移しました` };
+    }
+    case "delete_items": {
+      const ids = (Array.isArray(a.ids) ? a.ids : []).map(String).filter((id) => id !== ROOT_ID);
+      for (const id of ids) need(v.get(id), `item not found: ${id}`);
+      v.trash(ids);
+      return { out: { deleted: ids.length }, changed: `${ids.length} 個を消しました(Ctrl+Z で戻せます)` };
+    }
+    case "tidy": {
+      const b = boardOf(v, a.board_id);
+      const only = Array.isArray(a.ids) ? new Set((a.ids as unknown[]).map(String)) : null;
+      const n = tidyBoard(host, b, only);
+      return { out: { moved: n }, changed: n ? `${n} 個を整理しました` : undefined };
+    }
+  }
+  throw new ToolError(`unknown tool: ${name}`);
+}
+
+function putLink(v: Vault, from: string, to: string, kind: unknown, label?: string): void {
+  if (from === to) return;
+  const k = (LINK_KINDS as string[]).includes(String(kind)) ? (kind as LinkKind) : undefined;
+  const cur = v.findLine(from, to);
+  if (!cur) v.addLink(from, to, k ?? "line");
+  else if (k) v.setLinkKind(cur.from, cur.link.to, k);
+  const f = v.findLine(from, to)!;
+  if (label !== undefined) v.setLinkLabel(f.from, f.link.to, label);
+}
+
+function extent(host: AiHost, b: string): { x0: number; y0: number; x1: number; y1: number } {
+  const its = host.v.itemsOf(b);
+  if (!its.length) return { x0: 0, y0: 0, x1: -80, y1: 0 };
+  const sz = (m: { id: string }) => host.size(b, m.id);
+  return {
+    x0: Math.min(...its.map((m) => m.x)),
+    y0: Math.min(...its.map((m) => m.y)),
+    x1: Math.max(...its.map((m) => m.x + sz(m).w)),
+    y1: Math.max(...its.map((m) => m.y + sz(m).h)),
+  };
+}
+
+function boardItems(host: AiHost, b: string): TidyItem[] {
+  return host.v.itemsOf(b).filter((m) => host.v.get(m.id)).map((m) => ({ id: m.id, r: { x: m.x, y: m.y, ...host.size(b, m.id) } }));
+}
+function boardLinks(v: Vault, b: string): [string, string][] {
+  const here = new Set(v.itemsOf(b).map((m) => m.id));
+  return [...here].flatMap((id) => (v.get(id)?.links ?? []).filter((l) => here.has(l.to)).map((l) => [id, l.to] as [string, string]));
+}
+/** 整理(画面の「整理」と同じ)。only が無ければ全部。動かした数 */
+function tidyBoard(host: AiHost, b: string, only: Set<string> | null): number {
+  const all = boardItems(host, b);
+  const mv = only ? all.filter((i) => only.has(i.id)) : all;
+  if (mv.length < 2) return 0;
+  const fixed = only ? all.filter((i) => !only.has(i.id)) : [];
+  const moves = tidyLayout(mv, fixed, boardLinks(host.v, b), TIDY_DEFAULTS);
+  const pos = mv.map((i) => ({ id: i.id, ...(moves.get(i.id) ?? { x: i.r.x, y: i.r.y }) })).filter((p, k) => p.x !== Math.round(mv[k].r.x) || p.y !== Math.round(mv[k].r.y));
+  if (pos.length) host.v.move(b, pos);
+  return pos.length;
+}
+
+async function addItems(host: AiHost, a: Json): Promise<{ out: unknown; changed?: string }> {
+  const v = host.v;
+  const board = boardOf(v, a.board_id);
+  const items = Array.isArray(a.items) ? (a.items as Json[]) : [];
+  const links = Array.isArray(a.links) ? (a.links as Json[]) : [];
+  need(items.length || links.length, "items is empty");
+  need(items.length <= 300, "too many items at once (max 300)");
+  const keys = new Map<string, number>();
+  items.forEach((it, i) => {
+    const k = str(it.key);
+    if (k) {
+      need(!keys.has(k), `duplicate key: ${k}`);
+      keys.set(k, i);
+    }
+    need(str(it.title) !== undefined || str(it.image_url), `item ${k ?? i} has no title`);
+  });
+  // 入れる先(inside)
+  const where: string[] = items.map(() => board);
+  const resolveIn = (i: number, depth = 0): string => {
+    const t = str(items[i].inside);
+    if (!t) return board;
+    need(depth < 20, "inside is circular");
+    if (keys.has(t)) {
+      const j = keys.get(t)!;
+      need(str(items[j].type) === "board", `inside: ${t} is not a board item`);
+      resolveIn(j, depth + 1);
+      return "\u0000" + t;
+    }
+    return boardOf(v, t);
+  };
+  items.forEach((_, i) => (where[i] = resolveIn(i)));
+  // 先に画像を取ってくる(取れなければ、何も足さずに失敗を返す)
+  const imgs = await Promise.all(
+    items.map(async (it) => {
+      const u = str(it.image_url);
+      if (!u) return null;
+      need(/^https?:\/\//.test(u), `image_url must be http(s): ${u}`);
+      try {
+        return await host.fetchImage(u);
+      } catch (e) {
+        throw new ToolError(`could not download image ${u}: ${(e as Error).message}`);
+      }
+    }),
+  );
+  const ref = (s: unknown): string => {
+    const t = str(s) ?? "";
+    if (keys.has(t)) return "\u0001" + keys.get(t);
+    need(v.get(t), `link end not found (neither a key nor an id): ${t}`);
+    return t;
+  };
+  const L = links.map((l) => ({ from: ref(l.from), to: ref(l.to), kind: l.kind, label: str(l.label) }));
+  const ids: string[] = [];
+  const touched = new Set<string>();
+  const layout = str(a.layout) ?? "new";
+  v.tx(() => {
+    // 作る(中のボードを先に)
+    const order = items.map((_, i) => i).sort((x, y) => Number(where[x].startsWith("\u0000")) - Number(where[y].startsWith("\u0000")));
+    const ext = new Map<string, { x0: number; y0: number; x1: number; y1: number }>();
+    let k = 0;
+    for (const i of order) {
+      const it = items[i];
+      const g = where[i].startsWith("\u0000") ? ids[keys.get(where[i].slice(1))!] : where[i];
+      if (!ext.has(g)) ext.set(g, extent(host, g));
+      const e = ext.get(g)!;
+      const img = imgs[i];
+      const t = str(it.type) === "board" ? "group" : str(it.type) === "note" ? "note" : "text";
+      const n = v.create({
+        type: img ? "text" : t,
+        title: str(it.title) ?? img?.name ?? "",
+        body: t === "note" ? str(it.body) ?? "" : "",
+        group: g,
+        x: Math.round(num(it.x) ?? e.x1 + 80 + (k % 4) * 30),
+        y: Math.round(num(it.y) ?? e.y0 + k * 40),
+        color: col(it.color) ?? 0,
+        fill: col(it.fill) || undefined,
+        file: img?.rel,
+      });
+      ids[i] = n.id;
+      touched.add(g);
+      k++;
+    }
+    const id = (r: string) => (r.startsWith("\u0001") ? ids[Number(r.slice(1))] : r);
+    for (const l of L) putLink(v, id(l.from), id(l.to), l.kind, l.label);
+    // 置き場所の無い物は、つながっている物の近くへ(そのあと整理)
+    if (layout !== "none")
+      for (const g of touched) {
+        const fresh = new Set(items.map((it, i) => (num(it.x) === undefined || num(it.y) === undefined) && v.itemPos(g, ids[i]) ? ids[i] : "").filter(Boolean));
+        if (!fresh.size) continue;
+        const nb = new Map<string, string[]>();
+        for (const [x, y] of boardLinks(v, g)) (nb.get(x) ?? nb.set(x, []).get(x)!).push(y), (nb.get(y) ?? nb.set(y, []).get(y)!).push(x);
+        const placed = new Set([...v.itemsOf(g).map((m) => m.id)].filter((x) => !fresh.has(x)));
+        const pos: { id: string; x: number; y: number }[] = [];
+        let left = [...fresh];
+        for (let round = 0; round < 50 && left.length; round++) {
+          const next: string[] = [];
+          for (const f of left) {
+            const anchor = (nb.get(f) ?? []).find((x) => placed.has(x));
+            if (!anchor) {
+              next.push(f);
+              continue;
+            }
+            const p = v.itemPos(g, anchor)!, kk = pos.length;
+            const ang = (kk * 2.4) % (Math.PI * 2);
+            const q = { id: f, x: Math.round(p.x + Math.cos(ang) * 220), y: Math.round(p.y + Math.sin(ang) * 140) };
+            pos.push(q);
+            v.move(g, [q]);
+            placed.add(f);
+          }
+          if (next.length === left.length) break;
+          left = next;
+        }
+        // 新しい物だけを動かす(今の物はよける)。"all" ならボード全体
+        tidyBoard(host, g, layout === "all" ? null : fresh);
+      }
+  });
+  const made = items.map((it, i) => ({ ...(str(it.key) ? { key: str(it.key) } : {}), id: ids[i], ...(imgs[i] ? { file: imgs[i]!.rel } : {}) }));
+  return { out: { added: made, lines: L.length }, changed: `${items.length} 個を足しました${imgs.some(Boolean) ? "(画像あり)" : ""}` };
+}

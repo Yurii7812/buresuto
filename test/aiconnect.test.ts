@@ -1,0 +1,199 @@
+// AI につなぐ(2026-12-03): MCP の受け答えと、道具の中身
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { runAiTool, type AiHost } from "../src/core/aitools";
+import { handleMcp } from "../src/core/mcp";
+import { tidyMetrics } from "../src/core/tidy";
+import { ROOT_ID } from "../src/core/types";
+import type { Vault } from "../src/core/vault";
+import { openVault, tempDir } from "./helpers";
+
+let t: ReturnType<typeof tempDir>;
+let v: Vault;
+let fetched: string[];
+const host = (): AiHost => ({
+  v,
+  size: (_g, id) => {
+    const n = v.get(id)!;
+    return n.file ? { w: 240, h: 180 } : { w: 16 + n.title.length * 15, h: 30 };
+  },
+  fetchImage: async (url) => {
+    if (url.includes("broken")) throw new Error("HTTP 404");
+    fetched.push(url);
+    return { rel: "assets/20261203-abc-" + url.split("/").pop(), name: url.split("/").pop()! };
+  },
+});
+const call = async (name: string, args: Record<string, unknown>) => {
+  const r = await runAiTool(host(), name, args);
+  return { ...r, json: r.isError ? null : JSON.parse(r.text) };
+};
+
+beforeEach(async () => {
+  t = tempDir();
+  ({ v } = await openVault(t.dir));
+  fetched = [];
+});
+afterEach(() => t.cleanup());
+
+describe("MCP の受け答え", () => {
+  const exec = async (name: string, args: Record<string, unknown>) => runAiTool(host(), name, args);
+  it("initialize は版を合わせ、道具を持つと答える。通知には答えない", async () => {
+    const r = (await handleMcp({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "x", version: "1" } } }, exec, "0.3.0")) as { result: { protocolVersion: string; capabilities: { tools: unknown }; instructions: string } };
+    expect(r.result.protocolVersion).toBe("2025-03-26");
+    expect(r.result.capabilities.tools).toBeTruthy();
+    expect(r.result.instructions).toContain("board");
+    expect(await handleMcp({ jsonrpc: "2.0", method: "notifications/initialized" }, exec, "0.3.0")).toBeNull();
+  });
+  it("tools/list と tools/call。知らない道具・知らない呼び出しは JSON-RPC の誤り", async () => {
+    const l = (await handleMcp({ jsonrpc: "2.0", id: 2, method: "tools/list" }, exec, "0")) as { result: { tools: { name: string; inputSchema: unknown }[] } };
+    expect(l.result.tools.map((x) => x.name)).toEqual(expect.arrayContaining(["list_boards", "read_board", "add_items", "tidy", "move_items"]));
+    const c = (await handleMcp({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "list_boards", arguments: {} } }, exec, "0")) as { result: { content: { text: string }[]; isError: boolean } };
+    expect(c.result.isError).toBe(false);
+    expect(JSON.parse(c.result.content[0].text).id).toBe(ROOT_ID);
+    const bad = (await handleMcp({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "nope" } }, exec, "0")) as { error: { code: number } };
+    expect(bad.error.code).toBe(-32602);
+    const nm = (await handleMcp({ jsonrpc: "2.0", id: 5, method: "foo/bar" }, exec, "0")) as { error: { code: number } };
+    expect(nm.error.code).toBe(-32601);
+    const batch = (await handleMcp([{ jsonrpc: "2.0", id: 6, method: "ping" }, { jsonrpc: "2.0", method: "notifications/initialized" }], exec, "0")) as unknown[];
+    expect(batch).toHaveLength(1);
+  });
+});
+
+describe("AI の道具", () => {
+  it("木を 1 回で足す: 鍵で線を結び、画像は取ってきて画像のノードに。1 回の Ctrl+Z で全部戻る", async () => {
+    const hub = v.create({ type: "text", title: "数珠", group: ROOT_ID, x: 0, y: 0 });
+    const depth = v.undoDepth();
+    const r = await call("add_items", {
+      board_id: ROOT_ID,
+      items: [
+        { key: "g", title: "使い方", fill: 4 },
+        { key: "a", title: "左手にかける" },
+        { key: "b", title: "1 回唱えるごとに 1 珠送る" },
+        { key: "img", image_url: "https://upload.wikimedia.org/x/Juzu.jpg", title: "数珠の写真" },
+      ],
+      links: [
+        { from: hub.id, to: "g" },
+        { from: "g", to: "a" },
+        { from: "g", to: "b" },
+        { from: "g", to: "img", kind: "arrow", label: "写真" },
+      ],
+    });
+    expect(r.isError).toBeFalsy();
+    const ids = Object.fromEntries((r.json.added as { key: string; id: string }[]).map((x) => [x.key, x.id]));
+    expect(v.get(ids.g)!.fill).toBe(4);
+    expect(v.get(ids.img)!.file).toBe("assets/20261203-abc-Juzu.jpg");
+    expect(fetched).toEqual(["https://upload.wikimedia.org/x/Juzu.jpg"]);
+    expect(v.findLine(hub.id, ids.g)).toBeTruthy();
+    const l = v.findLine(ids.g, ids.img)!;
+    expect(l.link.kind).toBe("arrow");
+    expect(l.link.label).toBe("写真");
+    // 並びは重ならない
+    const items = v.itemsOf(ROOT_ID).map((m) => ({ id: m.id, r: { x: m.x, y: m.y, ...host().size(ROOT_ID, m.id) } }));
+    const links = items.flatMap((i) => v.get(i.id)!.links.map((l) => [i.id, l.to] as [string, string]));
+    expect(tidyMetrics(items, links).overlap).toBe(0);
+    // 元の物は動かない
+    expect(v.itemPos(ROOT_ID, hub.id)).toMatchObject({ x: 0, y: 0 });
+    expect(v.undoDepth()).toBe(depth + 1);
+    v.undo();
+    expect(v.get(ids.g)).toBeUndefined();
+    expect(v.itemsOf(ROOT_ID).map((m) => m.id)).toEqual([hub.id]);
+  });
+
+  it("新しいボードの中へ(inside)。今あるボードの中へも", async () => {
+    const r = await call("add_items", {
+      board_id: ROOT_ID,
+      items: [
+        { key: "B", type: "board", title: "数珠の周辺知識" },
+        { key: "h", title: "周辺知識", inside: "B", fill: 1 },
+        { key: "x", title: "108 の意味", inside: "B" },
+        { key: "n", type: "note", title: "メモ", body: "# 本文\nいろいろ", inside: "B" },
+      ],
+      links: [{ from: "h", to: "x" }],
+    });
+    expect(r.isError).toBeFalsy();
+    const ids = Object.fromEntries((r.json.added as { key: string; id: string }[]).map((x) => [x.key, x.id]));
+    expect(v.get(ids.B)!.type).toBe("group");
+    expect(v.itemsOf(ids.B).map((m) => m.id).sort()).toEqual([ids.h, ids.x, ids.n].sort());
+    expect(v.itemsOf(ROOT_ID).map((m) => m.id)).toEqual([ids.B]);
+    expect(v.get(ids.n)!.body).toBe("# 本文\nいろいろ");
+    const r2 = await call("add_items", { board_id: ROOT_ID, items: [{ title: "あとから", inside: ids.B }] });
+    expect(v.itemsOf(ids.B)).toHaveLength(4);
+    expect(r2.isError).toBeFalsy();
+  });
+
+  it("画像が取れなければ何も足さずに誤りを返す。無い id・同じ鍵も誤り", async () => {
+    const r = await call("add_items", { board_id: ROOT_ID, items: [{ title: "a" }, { image_url: "https://x/broken.png" }] });
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain("404");
+    expect(v.itemsOf(ROOT_ID)).toHaveLength(0);
+    expect((await call("add_items", { board_id: "nope", items: [{ title: "a" }] })).isError).toBe(true);
+    expect((await call("add_items", { board_id: ROOT_ID, items: [{ key: "a", title: "1" }, { key: "a", title: "2" }] })).isError).toBe(true);
+    expect((await call("add_items", { board_id: ROOT_ID, items: [{ title: "1" }], links: [{ from: "zzz", to: "yyy" }] })).isError).toBe(true);
+    expect(v.itemsOf(ROOT_ID)).toHaveLength(0);
+  });
+
+  it("読む: ボードの一覧・ボードの中身・検索・1 つ", async () => {
+    const g = v.create({ type: "group", title: "数珠制作", group: ROOT_ID, x: 0, y: 0 });
+    const a = v.create({ type: "text", title: "ゴム紐", group: g.id, x: 10, y: 20, fill: 4 });
+    const b = v.create({ type: "note", title: "作り方", body: "ゴムを通す", group: g.id, x: 200, y: 20 });
+    v.addLink(a.id, b.id, "arrow");
+    const lb = await call("list_boards", {});
+    expect(lb.json.boards[0]).toMatchObject({ id: g.id, title: "数珠制作", items: 2 });
+    const rb = await call("read_board", { board_id: g.id });
+    expect(rb.json.items).toEqual(expect.arrayContaining([expect.objectContaining({ id: a.id, title: "ゴム紐", fill: 4, x: 10, y: 20 }), expect.objectContaining({ id: b.id, type: "note", body: "ゴムを通す" })]));
+    expect(rb.json.lines).toEqual([{ from: a.id, to: b.id, kind: "arrow" }]);
+    const s = await call("search", { query: "ゴム" });
+    expect(s.json.map((x: { id: string }) => x.id)).toEqual(expect.arrayContaining([a.id, b.id]));
+    const ri = await call("read_item", { id: b.id });
+    expect(ri.json).toMatchObject({ title: "作り方", body: "ゴムを通す", boards: [g.id] });
+    expect((await call("read_board", { board_id: a.id })).isError).toBe(true);
+  });
+
+  it("直す・線・移す・消す・整理", async () => {
+    const g = v.create({ type: "group", title: "箱", group: ROOT_ID, x: 0, y: 0 });
+    const ids = ["中心", "あ", "い", "う", "え"].map((t, i) => v.create({ type: "text", title: t, group: ROOT_ID, x: 300 + i * 7, y: 300 + i * 5 }).id);
+    expect((await call("update_items", { updates: [{ id: ids[0], title: "真ん中", fill: 1 }] })).isError).toBeFalsy();
+    expect(v.get(ids[0])).toMatchObject({ title: "真ん中", fill: 1 });
+    await call("link", { add: ids.slice(1).map((x) => ({ from: ids[0], to: x })) });
+    expect(v.get(ids[0])!.links).toHaveLength(4);
+    await call("link", { remove: [{ a: ids[4], b: ids[0] }] });
+    expect(v.get(ids[0])!.links).toHaveLength(3);
+    const td = await call("tidy", { board_id: ROOT_ID, ids: ids.slice(0, 4) });
+    expect(td.json.moved).toBeGreaterThan(0);
+    const mv = await call("move_items", { ids: [ids[4]], from_board: ROOT_ID, to_board: g.id });
+    expect(mv.isError).toBeFalsy();
+    expect(v.parentsOf(ids[4])).toEqual([g.id]);
+    await call("delete_items", { ids: [ids[4]] });
+    expect(v.get(ids[4])).toBeUndefined();
+    v.undo();
+    expect(v.get(ids[4])).toBeTruthy();
+  });
+});
+
+describe("入口(HTTP)", () => {
+  it("鍵の URL でだけ答える。ほかのページ(Origin)からは断る。外へのトンネルは試験では開かない", async () => {
+    process.env.BURESUTO_TEST = "1";
+    const { AiConnect } = await import("../src/main/aiconnect");
+    const infos: unknown[] = [];
+    const s = new AiConnect(t.dir, "0.3.0", async (name) => ({ text: "ran " + name }), (i) => infos.push(i));
+    const info = await s.start("secretKEY", true);
+    try {
+      expect(info.local).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp\/secretKEY$/);
+      expect(info.public).toBeNull();
+      expect(info.tunnelError).toBeTruthy();
+      const post = (url: string, body: unknown, headers: Record<string, string> = {}) =>
+        fetch(url, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...headers }, body: JSON.stringify(body) });
+      const r = await post(info.local!, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_boards", arguments: {} } });
+      expect(r.status).toBe(200);
+      expect(((await r.json()) as { result: { content: { text: string }[] } }).result.content[0].text).toBe("ran list_boards");
+      expect((await post(info.local!, { jsonrpc: "2.0", method: "notifications/initialized" })).status).toBe(202);
+      expect((await post(info.local!.replace("secretKEY", "wrong"), { jsonrpc: "2.0", id: 1, method: "ping" })).status).toBe(404);
+      expect((await post(info.local!, { jsonrpc: "2.0", id: 1, method: "ping" }, { origin: "https://evil.example" })).status).toBe(403);
+      const bearer = await post(info.local!.replace("/secretKEY", ""), { jsonrpc: "2.0", id: 1, method: "ping" }, { authorization: "Bearer secretKEY" });
+      expect(bearer.status).toBe(200);
+      expect((await fetch(info.local!)).status).toBe(405);
+    } finally {
+      await s.stop();
+    }
+    expect(s.info.on).toBe(false);
+  });
+});
