@@ -8,10 +8,11 @@ import { isImageFile, Canvas, groupPrefs, PRESET_COLORS, refClipboard, type PenS
 import { BodyPopup } from "./editor";
 import type { GraphMode } from "./graph";
 import { DEFAULT_IMAGE, exportGroup, type ExportKind, type ImageOpts } from "./exporter";
+import { attentionItems, attentionOf, ensureAttention, previousAttentionDay, setAttention } from "../core/attention";
 import { cleanKind, dayGroupTitle } from "../core/records";
 import { allTags } from "../core/tags";
 import { CUSTOM_FILE, parseCustomSets, setCustomPromptSets, type CustomPromptSet } from "../decks/prompts";
-import { findDayGroup, findRecordNote, isDayGroup, KINDS_FILE, parseKinds, RecordsView, type RecordEntry, type RecordKind } from "./records";
+import { dayGroups, findDayGroup, findRecordNote, isDayGroup, KINDS_FILE, parseKinds, RecordsView, type RecordEntry, type RecordKind } from "./records";
 import { showGroupTree } from "./grouptree";
 import type { Rect } from "../core/placement";
 import { openPicker } from "./picker";
@@ -411,6 +412,7 @@ class App {
         tagCandidates: () => this.tagCandidates(),
         openLineSettings: () => this.lineSettings(),
         extraEmptyMenu: (g, x, y) => this.dayMenu(g, x, y),
+        extraNodeMenu: (ids) => this.attentionMenu(ids),
         groupTree: (id, el) => showGroupTree(this.vault, id, el, (g) => this.openGroup(g)),
         openFile: (rel) => void api().openAsset(rel),
         openPaper: (pid) => this.togglePaper(pid),
@@ -1054,7 +1056,10 @@ class App {
       const year = this.childGroup(rec, y);
       const month = this.childGroup(year, ym);
       // 題の付いた日付グループ(2026-11-24-○○)もその日のグループとして使い、日付だけのものを重ねて作らない(統合仕様 11)
-      day = findDayGroup(this.vault, ymd) ?? this.childGroup(month, ymd);
+      const found = findDayGroup(this.vault, ymd);
+      day = found ?? this.childGroup(month, ymd);
+      // 新しい日: 直前の日の「今日、意識したいこと」を引き継ぐ(2026-12-03 修正21)
+      if (!found && !attentionOf(this.vault, day) && previousAttentionDay(this.vault, dayGroups(this.vault), ymd, day)) ensureAttention(this.vault, day, dayGroups(this.vault));
     });
     return day;
   }
@@ -1211,6 +1216,26 @@ class App {
     // 日記は新しいタブで開く。今のボードはそのまま(2026-11-27 利用者)
     this.openBody(note);
   }
+  /** ノードの右クリック: 今日の日記の「今日、意識したいこと」に入れる・外す(元のノードは複製しない。今日の日付グループに引用して、見出しから線をつなぐ。2026-12-03 修正21) */
+  private attentionMenu(ids: string[]): MenuItem[] {
+    const v = this.vault;
+    const ok = ids.filter((i) => v.exists(i) && i !== ROOT_ID && !isDayGroup(v, i) && v.get(i)?.title.trim() !== T.attnTitle);
+    if (!ok.length || ok.length !== ids.length) return [];
+    const today = findDayGroup(v, this.today());
+    const cur = today ? new Set(attentionItems(v, today)) : new Set<string>();
+    const all = ok.every((i) => cur.has(i));
+    return [
+      {
+        label: all ? T.attnOut : T.attnIn,
+        desc: T.attnDesc,
+        action: () => {
+          const day = this.todayGroup();
+          v.tx(() => ok.forEach((i) => setAttention(v, day, i, !all, dayGroups(v))));
+          toast(all ? T.attnOutDone : T.attnInDone);
+        },
+      },
+    ];
+  }
   /** 日のグループ(2026-11-23・2026-11-23-題)の空きの右クリック: 種類ごとに、その日の記録を新しく作る。新しい種類でも作れる */
   private dayMenu(group: string, x: number, y: number): MenuItem[] {
     const day = isDayGroup(this.vault, group);
@@ -1222,6 +1247,7 @@ class App {
       this.openBody(note);
     };
     const items: MenuItem[] = [{ label: T.dayMenuHead(date), disabled: true }];
+    if (!attentionOf(this.vault, group)) items.push({ label: T.attnPut, desc: T.attnPutDesc, action: () => this.vault.tx(() => ensureAttention(this.vault, group, dayGroups(this.vault))) });
     for (const k of this.kinds) items.push({ label: T.dayMenuNew(k.name), action: make(k.name) });
     items.push({
       label: T.dayMenuNewKind,
@@ -1821,6 +1847,7 @@ class App {
           hasOther: () => true,
           openBeside: (id) => this.openInTab(id),
           extraEmptyMenu: (g, x, y) => this.dayMenu(g, x, y),
+        extraNodeMenu: (ids) => this.attentionMenu(ids),
           groupTree: (id, el) => showGroupTree(this.vault, id, el, (g) => this.openPeek(g)),
           openFile: (rel) => void api().openAsset(rel),
           openPaper: (pid) => this.togglePaper(pid),

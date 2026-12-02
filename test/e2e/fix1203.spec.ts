@@ -70,3 +70,59 @@ test("バックアップ: 設定の「今とる」で、保管フォルダの外
   await expect(page.locator("#toast")).toContainText("変わっていません");
   await expect(row).toContainText("(1 個)");
 });
+
+
+test("日記: 前の日の「今日、意識したいこと」を、新しい日の日付グループが引き継ぐ(Ctrl+D)。引用と線ごと・元のノードは複製しない(修正21)", async () => {
+  await app.close();
+  const base = process.env.TMPDIR || tmpdir();
+  const T = "2026-12-03T00:00:00+09:00";
+  const y = new Date(Date.now() - 2 * 86400000), p2 = (n: number) => String(n).padStart(2, "0");
+  const ymd = `${y.getFullYear()}-${p2(y.getMonth() + 1)}-${p2(y.getDate())}`;
+  vault = mkdtempSync(path.join(base, "td-vault-"));
+  userData = mkdtempSync(path.join(base, "td-user-"));
+  writeFileSync(path.join(vault, "root.md"), `---\nid: root\ntitle: ホーム\ntype: group\ncreated: ${T}\nupdated: ${T}\nmembers:\n  - { id: thm0000001, x: 0, y: 0 }\n  - { id: day0000001, x: 300, y: 0 }\n---\n`);
+  writeFileSync(path.join(vault, "thm0000001.md"), `---\nid: thm0000001\ntitle: テーマ\ntype: group\ncreated: ${T}\nupdated: ${T}\nmembers:\n  - { id: att0000001, x: 0, y: 0 }\n---\n`);
+  writeFileSync(path.join(vault, "att0000001.md"), `---\nid: att0000001\ntitle: 言い切らない\ntype: text\ncreated: ${T}\nupdated: ${T}\n---\n`);
+  writeFileSync(path.join(vault, "day0000001.md"), `---\nid: day0000001\ntitle: ${ymd}\ntype: group\ncreated: ${T}\nupdated: ${T}\nmembers:\n  - { id: hed0000001, x: 0, y: 0 }\n  - { id: pra0000001, x: 0, y: 200 }\nrefs:\n  - { id: att0000001, x: 0, y: 90 }\n---\n`);
+  writeFileSync(path.join(vault, "hed0000001.md"), `---\nid: hed0000001\ntitle: 今日、意識したいこと\ntype: text\nfill: 4\ncreated: ${T}\nupdated: ${T}\nlinks:\n  - { to: att0000001, kind: line }\n---\n`);
+  writeFileSync(path.join(vault, "pra0000001.md"), `---\nid: pra0000001\ntitle: 昨日は少しできた\ntype: text\ncreated: ${T}\nupdated: ${T}\nlinks:\n  - { to: att0000001, kind: line }\n---\n`);
+  app = await electron.launch({ args: HEADLESS_ARGS, env: { ...headlessEnv(), BURESUTO_VAULT: vault, BURESUTO_USERDATA: userData, BURESUTO_TEST: "1" } });
+  page = await app.firstWindow();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.waitForSelector(".canvas");
+  await page.keyboard.press("Control+d"); // 今日の日記 → 今日の日付グループができる
+  await page.waitForTimeout(1500);
+  const md = (id: string) => readFileSync(path.join(vault, id + ".md"), "utf8");
+  const all = readdirSync(vault).filter((n) => n.endsWith(".md")).map((n) => ({ id: n.slice(0, -3), s: md(n.slice(0, -3)) }));
+  const today = new Date(), t2 = `${today.getFullYear()}-${p2(today.getMonth() + 1)}-${p2(today.getDate())}`;
+  const day = all.find((f) => new RegExp(`^title: ${t2}$`, "m").test(f.s) && /type: group/.test(f.s))!;
+  expect(day).toBeTruthy();
+  expect(day.s).toMatch(/refs:\n\s+- \{ id: att0000001,/);
+  const head = all.find((f) => /^title: 今日、意識したいこと$/m.test(f.s) && f.id !== "hed0000001")!;
+  expect(head).toBeTruthy();
+  expect(day.s).toContain(`id: ${head.id},`);
+  expect(head.s).toMatch(/to: att0000001/);
+  expect(all.filter((f) => /^title: 言い切らない$/m.test(f.s))).toHaveLength(1); // 元のノードは 1 つのまま
+  expect(all.filter((f) => /^title: 昨日は少しできた$/m.test(f.s))).toHaveLength(1); // 記録は引き継がない
+  expect(md("day0000001")).toContain("id: hed0000001"); // 昨日は変わらない
+});
+
+test("ノードの右クリック「今日、意識したいことに入れる」: 今日の日付グループに引用して見出しから線。もう一度で外れる(修正21)", async () => {
+  await page.mouse.click(300, 200);
+  await page.keyboard.type("言い切らない");
+  await page.keyboard.press("Escape");
+  const node = page.locator(".node:not(.editing)", { hasText: "言い切らない" });
+  await expect(node).toHaveCount(1);
+  await node.click({ button: "right" });
+  await page.locator(".ctxmenu .item", { hasText: "今日、意識したいことに入れる" }).click();
+  await expect(page.locator("#toast")).toContainText("入れました");
+  await page.waitForTimeout(800);
+  const all = readdirSync(vault).filter((n) => n.endsWith(".md")).map((n) => readFileSync(path.join(vault, n), "utf8"));
+  const p2 = (n: number) => String(n).padStart(2, "0"), d = new Date(), t2 = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+  const day = all.find((s) => new RegExp(`^title: ${t2}$`, "m").test(s) && /type: group/.test(s))!;
+  expect(day).toMatch(/refs:\n\s+- \{ id: /);
+  expect(all.some((s) => /^title: 今日、意識したいこと$/m.test(s) && /to: /.test(s))).toBe(true);
+  await node.click({ button: "right" });
+  await page.locator(".ctxmenu .item", { hasText: "今日、意識したいことから外す" }).click();
+  await expect(page.locator("#toast")).toContainText("外しました");
+});

@@ -104,6 +104,8 @@ export interface CanvasHost {
   groupTree?(id: string, anchor: Element): void;
   /** 空きの右クリックに足す項目(日のグループでの記録の作成など)。x, y は置く位置 */
   extraEmptyMenu?(group: string, x: number, y: number): MenuItem[];
+  /** ノードの右クリックに足す項目(日記の「今日、意識したいこと」に入れる・外す。2026-12-03 修正21) */
+  extraNodeMenu?(ids: string[]): MenuItem[];
   /** 横の画面に開く(グループはその中、ほかは所属先で、そのノードを見せる) */
   /** 新しいタブで開く(2026-11-24。前は「横に開く」) */
   openBeside?(id: string): void;
@@ -3587,6 +3589,7 @@ export class Canvas {
           ] : []),
         ],
       });
+    items.push(...(this.host.extraNodeMenu?.(ids) ?? []));
     items.push({ label: T.mMoreMenu, sub: more });
     showMenu(x, y, items);
   }
