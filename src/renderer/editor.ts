@@ -444,24 +444,27 @@ export class BodyPopup {
           ]);
           return true;
         },
-        click: (_v, e) => {
-          const a = (e.target as Element).closest("a");
-          if (a) {
-            const id = hrefToNodeId(a.getAttribute("href") ?? "");
-            // ボードへの本文リンクは、確認の吹き出しや本文表示を経由せず、そのボードを直接開く。
-            if (id && (id === ROOT_ID || this.host.vault.get(id)?.type === "group")) {
-              e.preventDefault();
-              this.hideBubble();
-              this.save();
-              this.host.goToGroup(id);
-              return true;
-            }
-            this.showLinkBubble(a as HTMLAnchorElement);
-          } else this.hideBubble();
-          return false;
-        },
+
       },
     });
+    // 本文のリンクはブラウザ任せにしない。ProseMirror の処理より先に確実に捕まえる。
+    editorEl.addEventListener("click", (e) => {
+      const a = (e.target as Element | null)?.closest?.("a[href]");
+      if (!a) {
+        this.hideBubble();
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      const id = hrefToNodeId(a.getAttribute("href") ?? "");
+      if (id && (id === ROOT_ID || this.host.vault.get(id)?.type === "group")) {
+        this.hideBubble();
+        this.save();
+        this.host.goToGroup(id);
+        return;
+      }
+      this.showLinkBubble(a as HTMLAnchorElement);
+    }, true);
     this.renderFooter();
     this.unsub = v.onChange((ids) => this.onVaultChange(ids));
     if (this.titleInput && !n.title && id !== ROOT_ID) this.titleInput.focus();
