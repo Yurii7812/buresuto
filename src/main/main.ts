@@ -101,6 +101,7 @@ async function openVault(dir: string): Promise<string> {
   const c = await readConfig();
   if (!process.env.BURESUTO_VAULT) await writeConfig({ ...c, lastFolder: dir });
   scheduleBackup();
+  statusBeat?.();
   return dir;
 }
 
@@ -401,6 +402,34 @@ function registerIpc(): void {
   });
 }
 
+// ---------- 更新管理とのやりとり(tools/updater。2026-12-03 修正22) ----------
+// - status.json: いま動いているアプリの状況(10 秒ごと)。更新管理が、動いているか・どの版か・最後に操作された時刻を見る
+// - SIGTERM: きれいに終わる(窓を閉じる流れ = 画面に残る未保存の変更を書いてから)
+// - update-result.json: 更新管理が残した結果。開いたときに、1 回だけ知らせる
+let lastActivity = Date.now();
+const startedAt = Date.now();
+let statusBeat: (() => void) | null = null;
+function startStatusBeat(): void {
+  const file = path.join(app.getPath("userData"), "status.json");
+  const beat = () =>
+    void atomicWrite(file, JSON.stringify({ pid: process.pid, version: app.getVersion(), startedAt, lastActivityAt: lastActivity, vault: io?.dir ?? null, updatedAt: Date.now() })).catch(() => {});
+  statusBeat = beat;
+  beat();
+  setInterval(beat, 10000).unref();
+  process.on("SIGTERM", () => (win && !win.isDestroyed() ? win.close() : app.quit()));
+}
+async function sendUpdateResult(): Promise<void> {
+  const file = path.join(app.getPath("userData"), "update-result.json");
+  try {
+    const r = JSON.parse(await fs.readFile(file, "utf8")) as { seen?: boolean };
+    if (r.seen) return;
+    win?.webContents.send("update:result", r);
+    await atomicWrite(file, JSON.stringify({ ...r, seen: true }));
+  } catch {
+    /* 無ければ何もしない */
+  }
+}
+
 function createWindow(): void {
   win = new BrowserWindow({
     width: 1280,
@@ -427,6 +456,10 @@ function createWindow(): void {
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//.test(url)) shell.openExternal(url);
     return { action: "deny" };
+  });
+  // 操作された時刻(更新管理が、手が止まっているかを見るために、status.json に書く。2026-12-03 修正22)
+  win.webContents.on("input-event", (_e, ev) => {
+    if (ev.type === "mouseDown" || ev.type === "keyDown" || ev.type === "mouseWheel" || ev.type === "touchStart") lastActivity = Date.now();
   });
   // 閉じる前に、画面に残っている未保存の変更を書かせる
   let closing = false;
@@ -456,6 +489,8 @@ app.whenReady().then(() => {
   });
   registerIpc();
   createWindow();
+  startStatusBeat();
+  win?.webContents.once("did-finish-load", () => setTimeout(() => void sendUpdateResult(), 2500));
   void checkUpdates();
 });
 

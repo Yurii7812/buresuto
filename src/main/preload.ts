@@ -77,6 +77,8 @@ const api = {
   pathOf: (f: File): string => webUtils.getPathForFile(f),
   onChanged: (fn: (e: { name: string; content: string | null }) => void) =>
     ipcRenderer.on("vault:changed", (_e, arg) => fn(arg)),
+  /** 更新管理(tools/updater)が残した結果。開いたときに 1 回(2026-12-03 修正22) */
+  onUpdateResult: (fn: (r: { kind: string; reason?: string; from?: string; to?: string }) => void) => ipcRenderer.on("update:result", (_e, r) => fn(r)),
   onFlush: (fn: () => Promise<void>) =>
     ipcRenderer.on("app:flush", async () => {
       try {

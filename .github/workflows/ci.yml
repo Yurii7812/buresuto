@@ -1,0 +1,23 @@
+# 変更の検査(2026-12-03 修正22)。AI が別ブランチ・プルリクで直した物と、main への反映を、GitHub の側で検査する。
+# 型・単体の試験・組み立てが通らない物は、リリースにしない(自宅の更新管理は、検査が成功したリリースだけを入れる)。
+# GitHub が用意する仮想マシンで動かす。自宅の PC では、公開リポジトリのコードを動かさない(セルフホストランナーは使わない)
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request: {}
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npx vitest run
+      - run: node build.mjs

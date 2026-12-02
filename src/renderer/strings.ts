@@ -328,6 +328,10 @@ const JA = {
   attnDesc: "今日の日記に引用して置く。次の日からも引き継がれる(過去の日は変わらない)",
   attnInDone: "今日、意識したいことに入れました",
   attnOutDone: "今日、意識したいことから外しました",
+  // 自動更新(tools/updater。2026-12-03 修正22)
+  updDone: (to: string) => `BURESUTO を ${to} に更新しました`,
+  updRolledBack: (to: string, from: string) => `${to} が立ち上がらなかったので、${from} に戻しました`,
+  updFailed: (reason: string) => `更新できませんでした(前の版のままです): ${reason}`,
   openGroup: "グループを開く",
   rename: "名前を変える",
   color: "色",

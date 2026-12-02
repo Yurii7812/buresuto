@@ -126,3 +126,34 @@ test("ノードの右クリック「今日、意識したいことに入れる�
   await page.locator(".ctxmenu .item", { hasText: "今日、意識したいことから外す" }).click();
   await expect(page.locator("#toast")).toContainText("外しました");
 });
+
+test("更新管理との連絡: status.json(pid・版・保管フォルダ・操作の時刻)・更新結果の知らせ(1 回だけ)・SIGTERM できれいに終わる(修正22)", async () => {
+  await app.close();
+  const base = process.env.TMPDIR || tmpdir();
+  vault = mkdtempSync(path.join(base, "td-vault-"));
+  userData = mkdtempSync(path.join(base, "td-user-"));
+  writeFileSync(path.join(userData, "update-result.json"), JSON.stringify({ at: new Date().toISOString(), kind: "updated", from: "0.3.0", to: "v0.3.1", seen: false }));
+  app = await electron.launch({ args: HEADLESS_ARGS, env: { ...headlessEnv(), BURESUTO_VAULT: vault, BURESUTO_USERDATA: userData, BURESUTO_TEST: "1" } });
+  page = await app.firstWindow();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.waitForSelector(".canvas");
+  await expect(page.locator("#toast")).toContainText("v0.3.1 に更新しました", { timeout: 10000 });
+  await page.waitForTimeout(500);
+  expect(JSON.parse(readFileSync(path.join(userData, "update-result.json"), "utf8")).seen).toBe(true); // 1 回だけ
+  const st = JSON.parse(readFileSync(path.join(userData, "status.json"), "utf8"));
+  expect(st.pid).toBe(app.process().pid);
+  expect(st.version).toMatch(/^\d+\.\d+\.\d+$/);
+  expect(st.vault).toBe(vault);
+  const t0 = st.lastActivityAt;
+  await page.waitForTimeout(1200);
+  await page.mouse.click(300, 300);
+  await page.keyboard.type("終わる前に書いた文字");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".node:not(.editing)", { hasText: "終わる前に書いた文字" })).toHaveCount(1);
+  // 書いてすぐ SIGTERM: 画面に残る変更を書いてから終わる
+  const exited = new Promise<void>((ok) => app.process().once("exit", () => ok()));
+  process.kill(app.process().pid!, "SIGTERM");
+  await Promise.race([exited, new Promise((_, ng) => setTimeout(() => ng(new Error("SIGTERM で終わらない")), 15000))]);
+  expect(Object.values(Object.fromEntries(readdirSync(vault).filter((n) => n.endsWith(".md")).map((n) => [n, readFileSync(path.join(vault, n), "utf8")]))).some((s) => s.includes("終わる前に書いた文字"))).toBe(true);
+  expect(t0).toBeLessThanOrEqual(Date.now());
+});

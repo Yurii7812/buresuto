@@ -244,6 +244,8 @@ class App {
       if (this.vault.applyExternal(name, content)) toast(T.externalChange);
     });
     api().onFlush(() => this.flushAll());
+    // 更新管理(tools/updater)が残した結果を、開いたときに 1 回知らせる(2026-12-03 修正22)
+    api().onUpdateResult((r) => toast(r.kind === "updated" ? T.updDone(r.to ?? "") : r.kind === "rolledback" ? T.updRolledBack(r.to ?? "", r.from ?? "") : T.updFailed(r.reason ?? ""), 9000));
     await api().watch();
     void this.ai.init(this.config.aiConnect).catch((e) => toast((e as Error).message));
     const isGroup = (id: string) => this.vault.get(id)?.type === "group";
