@@ -656,11 +656,18 @@ function treeLayout(movable: Box[], fixed: Box[], links: [string, string][], o: 
         return [clip(A, Bb), clip(Bb, A)];
       };
       const allE: [string, string][] = c.flatMap((a) => [...und.get(a)!].filter((b) => a < b).map((b) => [a, b] as [string, string]));
-      const ok = (S: Set<string>, top: string) => {
+      // inner = 枝の中どうしも見る(回すと文字の箱は回らないので、枝の中の隙間も変わる)
+      const ok = (S: Set<string>, top: string, inner = false) => {
         const pa = par.get(top)!;
         const gp = rectGap(box(pa), box(top));
         if (gp.ax !== null || gp.d < HG * 0.7) return false;
         const inS = [...S], out = c.filter((v) => !S.has(v));
+        if (inner)
+          for (let i = 0; i < inS.length; i++)
+            for (let j = i + 1; j < inS.length; j++) {
+              const g2 = rectGap(box(inS[i]), box(inS[j]));
+              if (g2.ax !== null || g2.d < G) return false;
+            }
         for (const v of inS) {
           const A = box(v);
           for (const u of out) {
@@ -669,7 +676,7 @@ function treeLayout(movable: Box[], fixed: Box[], links: [string, string][], o: 
           }
         }
         const mv = allE.filter(([a, b]) => S.has(a) || S.has(b));
-        const st = allE.filter(([a, b]) => !(S.has(a) && S.has(b)));
+        const st = inner ? allE : allE.filter(([a, b]) => !(S.has(a) && S.has(b)));
         for (const [a, b] of mv) {
           const [p, q] = ends(a, b);
           for (const [x, y] of st) {
@@ -687,32 +694,65 @@ function treeLayout(movable: Box[], fixed: Box[], links: [string, string][], o: 
         return true;
       };
       const order = c.filter((v) => v !== root).sort((a, b) => depth.get(a)! - depth.get(b)! || (a < b ? -1 : 1));
+      // 枝 v を丸ごと親の方へ、できるところまで。寄せた距離を返す
+      const pull = (v: string, S: Set<string>): number => {
+        const pp = P.get(par.get(v)!)!, q = P.get(v)!;
+        const L = Math.hypot(q.x - pp.x, q.y - pp.y);
+        if (L < 1) return 0;
+        const ux = (q.x - pp.x) / L, uy = (q.y - pp.y) / L;
+        const mvBy = (a: number) => S.forEach((d) => P.set(d, { x: P.get(d)!.x + ux * a, y: P.get(d)!.y + uy * a }));
+        let step = L / 2, left = L, got = 0;
+        while (step > 4) {
+          if (step >= left) {
+            step /= 2;
+            continue;
+          }
+          mvBy(-step);
+          if (ok(S, v)) (got += step), (left -= step);
+          else mvBy(step), (step /= 2);
+        }
+        return got;
+      };
       // 浅い枝から(大きく寄せる)と深い枝から(葉を寄せる)を交互に
       for (let round = 0; round < 4; round++) {
         let gain = 0;
-        for (const v of round % 2 ? [...order].reverse() : order) {
-          const S = new Set(desc(v));
-          const pp = P.get(par.get(v)!)!, q = P.get(v)!;
-          const L = Math.hypot(q.x - pp.x, q.y - pp.y);
-          if (L < 1) continue;
-          const ux = (q.x - pp.x) / L, uy = (q.y - pp.y) / L, ds = [...S];
-          const mvBy = (a: number) => ds.forEach((d) => P.set(d, { x: P.get(d)!.x + ux * a, y: P.get(d)!.y + uy * a }));
-          let step = L / 2, left = L;
-          while (step > 4) {
-            if (step >= left) {
-              step /= 2;
-              continue;
-            }
-            mvBy(-step);
-            if (ok(S, v)) {
-              (gain += step), (left -= step);
-            }
-            else mvBy(step), (step /= 2);
-          }
-        }
+        for (const v of round % 2 ? [...order].reverse() : order) gain += pull(v, new Set(desc(v)));
         if (gain < 20) break;
       }
-
+      // 回して寄せる(2026-12-03 利用者「なんかうまい方法ない？」): 隣の枝が邪魔で寄せられない枝は、親のまわりで少し回して
+      // 空いている方へずらしてから寄せる。寄せられた分(枝の大きさを掛けて)が得なら残す。向きは最初から ±0.5 rad まで(放射状のまま)
+      const a0 = new Map(order.map((v) => [v, ang0(v, P.get(par.get(v)!)!)]));
+      const turn = (S: Set<string>, o: P2, t: number) =>
+        S.forEach((d) => {
+          const z = P.get(d)!, r = rot({ x: z.x - o.x, y: z.y - o.y }, t);
+          P.set(d, { x: o.x + r.x, y: o.y + r.y });
+        });
+      for (let round = 0; round < 6; round++) {
+        let gain = 0;
+        for (const v of order) {
+          const S = new Set(desc(v)), o = P.get(par.get(v)!)!;
+          let best = 0, bestT = 0;
+          const save = new Map([...S].map((d) => [d, P.get(d)!]));
+          const restore = () => save.forEach((z, d) => P.set(d, z));
+          for (const t of [0.2, -0.2, 0.1, -0.1, 0.05, -0.05]) {
+            const a = ang0(v, o) + t;
+            if (Math.abs(norm(a - a0.get(v)!)) > 0.5) continue;
+            turn(S, o, t);
+            if (ok(S, v, true)) {
+              const g = pull(v, S) * Math.sqrt(S.size);
+              if (g > best + 1) (best = g), (bestT = t);
+            }
+            restore();
+          }
+          if (bestT) {
+            turn(S, o, bestT);
+            pull(v, S);
+            gain += best;
+          }
+        }
+        if (gain < 30) break;
+        for (const v of [...order].reverse()) pull(v, new Set(desc(v)));
+      }
     }
     for (const v of c) (X.set(v, P.get(v)!.x - B.get(v)!.w / 2), Y.set(v, P.get(v)!.y - B.get(v)!.h / 2));
   }
