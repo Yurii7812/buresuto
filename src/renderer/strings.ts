@@ -180,6 +180,16 @@ const JA = {
   shareInviteLan: "同じ Wi-Fi の中だけの招待",
   shareNoTunnel: (e: string) => `外からの招待は作れませんでした(${e})。cloudflared を入れると作れます: https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/`,
   shareCopied: "招待をコピーしました",
+  // バックアップ(2026-12-03)
+  backupLabel: "バックアップ",
+  backupHelp: "保管フォルダの外に、2 時間ごとに丸ごと写します(変わっていなければ写さない)。2 日以内は全部、30 日以内は 1 日 1 つ、1 年以内は 1 月に 1 つ残します。戻すときは、その時刻のフォルダから必要なファイルを保管フォルダへ写してください。",
+  backupLast: (t: string, n: number) => `最後: ${t}(${n} 個)`,
+  backupNone: "まだありません",
+  backupNow: "今とる",
+  backupOpen: "フォルダを開く",
+  backupChoose: "場所を変える…",
+  backupDone: "バックアップをとりました",
+  backupSame: "前のバックアップから変わっていません",
   // AI につなぐ(2026-12-03)
   aiMenu: "AI につなぐ…",
   aiMenuDesc: "Claude・ChatGPT などのチャットから、AI がそのままボードを読んで書けるようにする",

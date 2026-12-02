@@ -378,22 +378,47 @@ export function renderBodyDom(body: string, onToggle: (taskIndex: number) => voi
   return root;
 }
 
-/** 本文のチェック項目のうち、何番目かの印を反対にした本文 */
+/** チェックリストの中で、済んでいない項目を上、済んだ項目を下に分ける(それぞれの中の順は保つ。2026-12-03 利用者)。
+ * 入れ子の項目は親といっしょに動く。チェックの無い項目が混ざった箇条書きはそのまま。変わらなければ同じ物を返す */
+export function sortTaskList(list: PMNode): PMNode {
+  if (list.type !== schema.nodes.bullet_list && list.type !== schema.nodes.ordered_list) return list;
+  const kids: PMNode[] = [];
+  list.forEach((c) => kids.push(c));
+  if (!kids.length || kids.some((c) => c.type !== schema.nodes.list_item || c.attrs.checked == null)) return list;
+  const sorted = [...kids.filter((c) => !c.attrs.checked), ...kids.filter((c) => c.attrs.checked)];
+  return sorted.every((c, i) => c === kids[i]) ? list : list.copy(Fragment.from(sorted));
+}
+
+/** 本文のチェック項目のうち、何番目かの印を反対にした本文(その箇条書きは、済んだ物を下へ分け直す) */
 export function toggleTask(body: string, taskIndex: number): string {
   const doc = parseMarkdown(body);
   let i = 0;
   let out = doc;
-  doc.descendants((n, pos) => {
+  doc.descendants((n, pos, parent, index) => {
     if (n.type === schema.nodes.list_item && n.attrs.checked != null) {
       if (i++ === taskIndex) {
         const tr = n.type.create({ checked: !n.attrs.checked }, n.content);
         out = doc.replace(pos, pos + n.nodeSize, new Slice(Fragment.from(tr), 0, 0));
+        if (parent) {
+          const listPos = pos - offsetBefore(parent, index) - 1;
+          const list = out.nodeAt(listPos);
+          if (list) {
+            const s = sortTaskList(list);
+            if (s !== list) out = out.replace(listPos, listPos + list.nodeSize, new Slice(Fragment.from(s), 0, 0));
+          }
+        }
         return false;
       }
     }
     return true;
   });
   return serializeMarkdown(out);
+}
+/** 親の中で、index 番目の子より前にある子の大きさの和 */
+function offsetBefore(parent: PMNode, index: number): number {
+  let o = 0;
+  for (let k = 0; k < index; k++) o += parent.child(k).nodeSize;
+  return o;
 }
 
 /** まだ済んでいないチェック項目(文と、何番目か) */

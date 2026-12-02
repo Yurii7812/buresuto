@@ -2672,6 +2672,39 @@ class App {
         location.reload();
       }
     });
+    // バックアップ(2026-12-03): 最後にとった時刻・今とる・フォルダを開く・場所を変える
+    const bkState = h("span", { class: "muted small", text: "…" });
+    const bkShow = (i: { dir: string; count: number; last: string | null } | null) => {
+      if (!i) return;
+      const m = /^(\d{4})-(\d{2})-(\d{2})_(\d{2})(\d{2})/.exec(i.last ?? "");
+      bkState.textContent = m ? T.backupLast(`${+m[2]}/${+m[3]} ${m[4]}:${m[5]}`, i.count) : T.backupNone;
+      bkState.title = i.dir;
+    };
+    void api().backupInfo().then(bkShow);
+    const bkNow = h("button", { class: "btn", text: T.backupNow });
+    bkNow.addEventListener("click", async () => {
+      bkNow.disabled = true;
+      try {
+        await this.flushAll();
+        const before = (await api().backupInfo())?.last;
+        const i = await api().backupNow();
+        bkShow(i);
+        toast(i.last !== before ? T.backupDone : T.backupSame);
+      } catch (e) {
+        toast((e as Error).message);
+      }
+      bkNow.disabled = false;
+    });
+    const bkOpen = h("button", { class: "btn", text: T.backupOpen });
+    bkOpen.addEventListener("click", () => void api().backupOpen());
+    const bkChoose = h("button", { class: "btn", text: T.backupChoose });
+    bkChoose.addEventListener("click", async () => {
+      try {
+        bkShow(await api().backupChoose());
+      } catch (e) {
+        toast((e as Error).message);
+      }
+    });
     // ショートカットは見出しごとのカードに、キーはキーの形で(2026-11-23 利用者「羅列で見づらい」)
     const isKey = (k: string) => [...k].length <= 6 && !/クリック|ドラッグ|ホイール|ペン|click|wheel|pen/i.test(k);
     const keyRow = (combo: string[]) => h("span", { class: "combo" }, ...combo.flatMap((k, i) => [i ? h("span", { class: "plus", text: "+" }) : null, h(isKey(k) ? "kbd" : "span", { class: isKey(k) ? "" : "act", text: k })]).filter(Boolean) as HTMLElement[]);
@@ -2701,6 +2734,7 @@ class App {
       h("div", { class: "set-row" }, h("span", { class: "set-label", text: T.lineSettingsShort }), lineSet),
       h("div", { class: "set-row" }, h("span", { class: "set-label", text: T.groupTitleSet }), gtRow, h("span", { class: "muted small", text: T.groupTitleHelp })),
       h("div", { class: "set-row" }, h("span", { class: "set-label", text: T.vaultLabel }), h("code", { text: this.dir }), open),
+      h("div", { class: "set-row backup-row", title: T.backupHelp }, h("span", { class: "set-label", text: T.backupLabel }), bkState, bkNow, bkOpen, bkChoose),
       h("div", { class: "modal-title sub", text: T.shortcutsTitle }),
       keymap,
       table,

@@ -8,6 +8,7 @@ import { DEFAULT_OCR, makeEngines, type OcrSettings } from "./ocr";
 import { DEFAULT_CROP, PaperStore, type CropSettings } from "./paperio";
 import { ShareServer } from "./share";
 import { AiConnect, type AiInfo } from "./aiconnect";
+import { backupInfo, backupNow } from "./backup";
 import { randomBytes } from "node:crypto";
 import * as Phone from "./phone";
 import type { BoardState } from "../core/session";
@@ -56,6 +57,8 @@ interface Config {
   /** AI につなぐ(2026-12-03)。鍵は 1 度作ったら変えない(このPCの中の URL が変わらないように) */
   aiToken?: string;
   aiConnect?: { on: boolean; outside: boolean };
+  /** バックアップを置く所(2026-12-03。無ければ ~/BURESUTO-backup) */
+  backupRoot?: string;
   /** 紙PKM の OCR(詳細設定) */
   ocr?: Partial<OcrSettings>;
   paperCrop?: Partial<CropSettings>;
@@ -95,7 +98,36 @@ async function openVault(dir: string): Promise<string> {
   await fs.mkdir(dir, { recursive: true });
   const c = await readConfig();
   if (!process.env.BURESUTO_VAULT) await writeConfig({ ...c, lastFolder: dir });
+  scheduleBackup();
   return dir;
+}
+
+// ---------- バックアップ(2026-12-03 利用者「定期的に」「影響を受けない場所に」): 開いて 1 分後と、そのあと 2 時間ごと ----------
+let backupTimer: NodeJS.Timeout | null = null;
+let backupRunning: Promise<unknown> | null = null;
+async function backupRoot(): Promise<string> {
+  const c = await readConfig();
+  // 試験では利用者のホームに作らない
+  return c.backupRoot || (process.env.BURESUTO_TEST ? path.join(app.getPath("userData"), "backup") : path.join(app.getPath("home"), "BURESUTO-backup"));
+}
+async function runBackup() {
+  if (!io) throw new Error("フォルダが開かれていません");
+  if (backupRunning) await backupRunning.catch(() => {});
+  const dir = io.dir;
+  const p = (async () => backupNow(dir, await backupRoot()))();
+  backupRunning = p;
+  try {
+    return await p;
+  } finally {
+    if (backupRunning === p) backupRunning = null;
+  }
+}
+function scheduleBackup(): void {
+  if (backupTimer) clearInterval(backupTimer);
+  const go = () => void runBackup().catch((e) => console.error("backup:", e));
+  setTimeout(go, process.env.BURESUTO_TEST ? 3600000 : 60000).unref?.();
+  backupTimer = setInterval(go, 2 * 3600000);
+  backupTimer.unref?.();
 }
 
 function startWatch(): void {
@@ -315,6 +347,21 @@ function registerIpc(): void {
     let name = decodeURIComponent(new URL(res.url || url).pathname.split("/").pop() || "image").replace(/[^\p{L}\p{N}._-]+/gu, "_").slice(-80) || "image";
     if (ext && !/\.(jpe?g|png|gif|webp|svg|avif)$/i.test(name)) name += ext;
     return { rel: await needIO().saveAttachment(name, data), name };
+  });
+  ipcMain.handle("backup:info", async () => (io ? backupInfo(io.dir, await backupRoot()) : null));
+  ipcMain.handle("backup:now", async () => (await runBackup()).info);
+  ipcMain.handle("backup:open", async () => {
+    if (!io) return;
+    const { dir } = await backupInfo(io.dir, await backupRoot());
+    await fs.mkdir(dir, { recursive: true });
+    if (!testOpened(dir)) await shell.openPath(dir);
+  });
+  ipcMain.handle("backup:choose", async () => {
+    const r = await dialog.showOpenDialog(win!, { title: "バックアップを置く場所", properties: ["openDirectory", "createDirectory"], defaultPath: await backupRoot() });
+    if (r.canceled || !r.filePaths[0]) return null;
+    if (io && path.resolve(r.filePaths[0]).startsWith(path.resolve(io.dir))) throw new Error("保管フォルダの中には置けません");
+    await writeConfig({ ...(await readConfig()), backupRoot: r.filePaths[0] });
+    return io ? (await runBackup()).info : null;
   });
   ipcMain.handle("share:start", (_e, title: string, initial?: BoardState) => share().start(title, initial));
   ipcMain.handle("share:stop", () => share().stop());

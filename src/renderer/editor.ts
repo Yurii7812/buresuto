@@ -13,7 +13,7 @@ import type { Vault } from "../core/vault";
 import { cardName } from "../decks";
 import { openPicker } from "./picker";
 import { T } from "./strings";
-import { makeChecklist, makeTable, anchorIn, findAnchor, backspaceEmpty, inTaskItem, pasteIntoChecklist, pasteIntoTable, addColRight, addRowBelow, cellAt, cellBelow, deleteCol, deleteRow, deleteTable, nextCell, parseMarkdown, prevCell, schema, serializeMarkdown } from "./mdschema";
+import { makeChecklist, makeTable, anchorIn, findAnchor, backspaceEmpty, inTaskItem, pasteIntoChecklist, pasteIntoTable, addColRight, addRowBelow, cellAt, cellBelow, deleteCol, deleteRow, deleteTable, nextCell, parseMarkdown, prevCell, schema, serializeMarkdown, sortTaskList } from "./mdschema";
 import { api, h, showMenu, svg, toast } from "./ui";
 import { currentClip, setClip, type PassageClip } from "./clip";
 import { refClipboard } from "./canvas";
@@ -335,7 +335,16 @@ export class BodyPopup {
             e.preventDefault();
             const pos = getPos();
             if (pos === undefined) return;
-            view.dispatch(view.state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, checked: !node.attrs.checked }));
+            const tr = view.state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, checked: !node.attrs.checked });
+            // 済んだ物は下へ、済んでいない物は上へ分け直す(2026-12-03 利用者)
+            const $p = tr.doc.resolve(pos);
+            const list = $p.parent;
+            const sorted = sortTaskList(list);
+            if (sorted !== list && $p.depth > 0) {
+              const at = $p.before();
+              tr.replaceWith(at, at + list.nodeSize, sorted);
+            }
+            view.dispatch(tr);
           });
           return { dom: li, contentDOM: content };
         },

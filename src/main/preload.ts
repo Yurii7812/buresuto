@@ -33,6 +33,11 @@ const api = {
   phoneKinds: (kinds: string[]): Promise<boolean> => ipcRenderer.invoke("phone:kinds", kinds),
   phoneTasksDone: (ids: string[]): Promise<boolean> => ipcRenderer.invoke("phone:tasksDone", ids),
   phoneSavePapers: (list: { name: string; data: Uint8Array }[]): Promise<string[]> => ipcRenderer.invoke("phone:savePapers", list),
+  // バックアップ(2026-12-03)
+  backupInfo: (): Promise<{ dir: string; count: number; last: string | null } | null> => ipcRenderer.invoke("backup:info"),
+  backupNow: (): Promise<{ dir: string; count: number; last: string | null }> => ipcRenderer.invoke("backup:now"),
+  backupOpen: () => ipcRenderer.invoke("backup:open"),
+  backupChoose: (): Promise<{ dir: string; count: number; last: string | null } | null> => ipcRenderer.invoke("backup:choose"),
   // AI につなぐ(2026-12-03)
   aiStart: (outside: boolean): Promise<AiInfoView> => ipcRenderer.invoke("ai:start", outside),
   aiStop: (): Promise<AiInfoView> => ipcRenderer.invoke("ai:stop"),

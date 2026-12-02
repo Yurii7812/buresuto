@@ -424,7 +424,9 @@ test("右上の「添付」から チェックリスト・表をノードとし�
   await expect(cv).toContainText("パン");
   await expect(cv.locator("li.task.done")).toHaveCount(1);
   // キャンバスの上でも、チェックの箱を押せる(本文に書かれる)
-  await cv.locator(".task-box").nth(1).click();
+  // 済んだ牛乳は下へ移っている(2026-12-03)ので、パンは名前で
+  await expect(cv.locator("li.task")).toHaveText(["パン", "牛乳"]);
+  await cv.locator("li.task", { hasText: "パン" }).locator(".task-box").click();
   await expect(cv.locator("li.task.done")).toHaveCount(2);
   await settle();
   expect(Object.values(mdFiles()).find((t) => t.includes("牛乳"))!).toContain("[x] パン");
