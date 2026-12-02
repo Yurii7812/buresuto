@@ -136,6 +136,27 @@ describe("整理: 放射状(2026-12-02)", () => {
     }
     return { items, L };
   };
+  it("離れすぎない(2026-12-03「離れすぎでしょ？」): 大きい枝があっても、小さい枝・葉は親の近くに", () => {
+    // 真ん中 → 大きい枝 5 本(子 12 ずつ) + 葉 8 本。真ん中のまわりが混むので、前は葉まで大きい枝と同じ遠さだった
+    const items: TidyItem[] = [{ id: "hub", r: { x: 0, y: 0, w: 120, h: 30 } }];
+    const L: [string, string][] = [];
+    for (let b = 0; b < 5; b++) {
+      items.push({ id: "big" + b, r: { x: 300, y: b * 300, w: 100, h: 30 } });
+      L.push(["hub", "big" + b]);
+      for (let j = 0; j < 12; j++) (items.push({ id: `bc${b}_${j}`, r: { x: 500, y: b * 300 + j * 40, w: 120 + (j % 4) * 60, h: 30 } }), L.push(["big" + b, `bc${b}_${j}`]));
+    }
+    for (let j = 0; j < 8; j++) (items.push({ id: "leaf" + j, r: { x: -300, y: j * 40, w: 110, h: 30 } }), L.push(["hub", "leaf" + j]));
+    const after = apply(items, tidyLayout(items, [], L, { gap: 12 }));
+    const k = tidyMetrics(after, L);
+    expect(k.cross + k.overlap + k.through).toBe(0);
+    const c = (id: string) => {
+      const r = after.find((i) => i.id === id)!.r;
+      return { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+    };
+    const h = c("hub");
+    const far = Math.max(...[...Array(8)].map((_, j) => Math.hypot(c("leaf" + j).x - h.x, c("leaf" + j).y - h.y)));
+    expect(far).toBeLessThan(700); // 前は 875
+  });
   it("線は交わらず、文字は重ならず、線が文字の上を通らない。真ん中は動かない", () => {
     const { items, L } = tree();
     const m = tidyLayout(items, [], L, { gap: 12 });

@@ -632,6 +632,87 @@ function treeLayout(movable: Box[], fixed: Box[], links: [string, string][], o: 
         }
         if (!moved) break;
       }
+      // 寄せる(2026-12-03 利用者「離れすぎでしょ？」): 真ん中の子は同じ輪に並ぶので、大きい枝に合わせて小さい枝まで遠い。
+      // 深い枝から順に、枝を丸ごと親の方へ、重なり・交差・線が文字の上を通る手前まで引き寄せる(向きは変えない)
+      const segBox = (p: P2, q: P2, r: Box, m: number) => {
+        const L = r.x - m, R = r.x + r.w + m, T = r.y - m, Bt = r.y + r.h + m;
+        // 線分と箱(Liang–Barsky)
+        let t0 = 0, t1 = 1;
+        const dx = q.x - p.x, dy = q.y - p.y;
+        for (const [pp, qq] of [[-dx, p.x - L], [dx, R - p.x], [-dy, p.y - T], [dy, Bt - p.y]]) {
+          if (Math.abs(pp) < 1e-9) {
+            if (qq < 0) return false;
+            continue;
+          }
+          const r = qq / pp;
+          if (pp < 0) t0 = Math.max(t0, r);
+          else t1 = Math.min(t1, r);
+          if (t0 > t1) return false;
+        }
+        return true;
+      };
+      const ends = (a: string, b: string): [P2, P2] => {
+        const A = box(a), Bb = box(b);
+        return [clip(A, Bb), clip(Bb, A)];
+      };
+      const allE: [string, string][] = c.flatMap((a) => [...und.get(a)!].filter((b) => a < b).map((b) => [a, b] as [string, string]));
+      const ok = (S: Set<string>, top: string) => {
+        const pa = par.get(top)!;
+        const gp = rectGap(box(pa), box(top));
+        if (gp.ax !== null || gp.d < HG * 0.7) return false;
+        const inS = [...S], out = c.filter((v) => !S.has(v));
+        for (const v of inS) {
+          const A = box(v);
+          for (const u of out) {
+            const g2 = rectGap(A, box(u));
+            if (g2.ax !== null || g2.d < G) return false;
+          }
+        }
+        const mv = allE.filter(([a, b]) => S.has(a) || S.has(b));
+        const st = allE.filter(([a, b]) => !(S.has(a) && S.has(b)));
+        for (const [a, b] of mv) {
+          const [p, q] = ends(a, b);
+          for (const [x, y] of st) {
+            if (x === a || x === b || y === a || y === b) continue;
+            const [r, s] = ends(x, y);
+            if (segInter(p, q, r, s)) return false;
+          }
+          for (const u of c) if (u !== a && u !== b && segBox(p, q, box(u), 4)) return false;
+        }
+        for (const [x, y] of allE) {
+          if (S.has(x) || S.has(y)) continue;
+          const [r, s] = ends(x, y);
+          for (const v of inS) if (segBox(r, s, box(v), 4)) return false;
+        }
+        return true;
+      };
+      const order = c.filter((v) => v !== root).sort((a, b) => depth.get(a)! - depth.get(b)! || (a < b ? -1 : 1));
+      // 浅い枝から(大きく寄せる)と深い枝から(葉を寄せる)を交互に
+      for (let round = 0; round < 4; round++) {
+        let gain = 0;
+        for (const v of round % 2 ? [...order].reverse() : order) {
+          const S = new Set(desc(v));
+          const pp = P.get(par.get(v)!)!, q = P.get(v)!;
+          const L = Math.hypot(q.x - pp.x, q.y - pp.y);
+          if (L < 1) continue;
+          const ux = (q.x - pp.x) / L, uy = (q.y - pp.y) / L, ds = [...S];
+          const mvBy = (a: number) => ds.forEach((d) => P.set(d, { x: P.get(d)!.x + ux * a, y: P.get(d)!.y + uy * a }));
+          let step = L / 2, left = L;
+          while (step > 4) {
+            if (step >= left) {
+              step /= 2;
+              continue;
+            }
+            mvBy(-step);
+            if (ok(S, v)) {
+              (gain += step), (left -= step);
+            }
+            else mvBy(step), (step /= 2);
+          }
+        }
+        if (gain < 20) break;
+      }
+
     }
     for (const v of c) (X.set(v, P.get(v)!.x - B.get(v)!.w / 2), Y.set(v, P.get(v)!.y - B.get(v)!.h / 2));
   }
