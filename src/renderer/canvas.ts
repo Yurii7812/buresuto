@@ -19,7 +19,7 @@ import { paperStore } from "./paperstore";
 import { makeChecklist, makeTable, renderBodyDom, schema as mdSchema, serializeMarkdown, toggleTask } from "./mdschema";
 import { api, askText, h, showMenu, svg, toast, type MenuItem } from "./ui";
 import { pickIslands, placeIslands, type IslandPick } from "../core/islands";
-import { bodyLinkTargets } from "../core/links";
+import { bodyLinkTargets, hrefToNodeId } from "../core/links";
 import { autoGroupTitle } from "../core/grouptitle";
 import { anchorText, citeOf, parseCite } from "../core/cite";
 import { currentClip, setClip, type PassageClip } from "./clip";
@@ -1830,6 +1830,15 @@ export class Canvas {
       this.setHover(node, edge ? edge.dataset.from + ">" + edge.dataset.to : null);
     });
     el.addEventListener("pointerleave", () => this.setHover(null, null));
+    // 表・チェックリストは編集画面を開かなくても、本文リンクでボードへ直接移る。
+    el.addEventListener("click", (e) => {
+      if (this.pen.on || e.ctrlKey) return;
+      const group = this.bodyBoardLink(e.target);
+      if (!group) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.host.openGroup(group);
+    }, true);
     el.addEventListener("click", (e) => {
       const link = (e.target as Element).closest<HTMLAnchorElement>("a[data-url]");
       if (!link) return;
@@ -1839,8 +1848,17 @@ export class Canvas {
     });
   }
 
+  /** チェックリスト・表の表示中の内部リンク。編集欄のリンクは BodyPopup が扱う。 */
+  private bodyBoardLink(target: EventTarget | null): string | null {
+    const a = (target as Element | null)?.closest?.(".cv-body a[href]");
+    if (!a || a.closest(".popup")) return null;
+    const id = hrefToNodeId(a.getAttribute("href") ?? "");
+    return id && this.v.get(id)?.type === "group" ? id : null;
+  }
+
   private onDown(e: PointerEvent): void {
     if (e.button !== 0 && e.button !== 2) return;
+    if (e.button === 0 && !e.ctrlKey && !this.pen.on && this.bodyBoardLink(e.target)) return;
     this.host.cardHover(null);
     const oid = this.outerAt(e.target);
     if (oid && !this.pen.on) {
