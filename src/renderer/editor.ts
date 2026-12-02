@@ -446,8 +446,18 @@ export class BodyPopup {
         },
         click: (_v, e) => {
           const a = (e.target as Element).closest("a");
-          if (a) this.showLinkBubble(a as HTMLAnchorElement);
-          else this.hideBubble();
+          if (a) {
+            const id = hrefToNodeId(a.getAttribute("href") ?? "");
+            // ボードへの本文リンクは、確認の吹き出しや本文表示を経由せず、そのボードを直接開く。
+            if (id && (id === ROOT_ID || this.host.vault.get(id)?.type === "group")) {
+              e.preventDefault();
+              this.hideBubble();
+              this.save();
+              this.host.goToGroup(id);
+              return true;
+            }
+            this.showLinkBubble(a as HTMLAnchorElement);
+          } else this.hideBubble();
           return false;
         },
       },
