@@ -38,6 +38,8 @@ export interface PhoneHost {
   setBody(id: string, body: string): void;
   attachToDay(ymd: string, name: string, data: Uint8Array): Promise<void>;
   addKinds(kinds: string[]): void;
+  /** チャットの書き込みを受信箱へ(修正25。電波で届いていれば同じ id なので増えない)。file は保管フォルダに置いた写真 */
+  toInbox(msg: { id: string; at: string; text: string }, photo?: { name: string; data: Uint8Array }): Promise<void>;
 }
 
 const dec = new TextDecoder();
@@ -160,7 +162,16 @@ export async function importPhone(files: PhoneFile[], st: PhoneState, host: Phon
     }
     const t = d.type;
     let done = true;
-    if (t === "memo") {
+    if (t === "chat") {
+      // チャット(修正25): 電波で送れなかった分も、USB で受信箱へ(同じ id は増えない)
+      const photo = d.photo ? by.get(String(d.photo)) : undefined;
+      if (d.photo && !photo) done = false;
+      else {
+        await host.toInbox({ id: String(d.id ?? f.name), at: String(d.at ?? ""), text: String(d.text ?? "") }, photo ? { name: String(d.photo), data: photo.data } : undefined);
+        if (photo) res.names.push(String(d.photo));
+        count("chat");
+      }
+    } else if (t === "memo") {
       const ymd = dateOf(d.at);
       if (!isDate(ymd)) done = false;
       else {

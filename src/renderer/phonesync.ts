@@ -3,6 +3,7 @@ import { doneTaskIds, emptyPhoneState, importPhone, type PhoneHost, type PhoneSt
 import { ROOT_ID } from "../core/types";
 import type { Vault } from "../core/vault";
 import { api, toast } from "./ui";
+import { addInboxMessage } from "../core/inbox";
 
 const STATE = "phone.json";
 
@@ -123,6 +124,10 @@ export class PhoneSync {
         v.create({ type: "text", title: name, file: rel, group: day, x: 0, y: items.length ? Math.max(...items.map((i) => i.y)) + 120 : 0 });
       },
       addKinds: (names) => this.app.addKinds(names),
+      toInbox: async (msg, photo) => {
+        const file = photo ? await api().saveAttachment(photo.name, photo.data) : undefined;
+        addInboxMessage(v, { ...msg, file });
+      },
     };
   }
 }
