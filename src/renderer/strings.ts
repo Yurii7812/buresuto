@@ -413,6 +413,8 @@ const JA = {
   bundle: "束ねる(Ctrl+G)",
   unbundle: "解く",
   newVersion: "新しい版を作る",
+  aiPhoneLink: "スマホの受け口",
+  aiPhoneLinkHelp: "スマホのアプリの設定に貼ると、書いたものがここの「受信箱」に直接届きます。AI の鍵とは別の鍵です",
   newVersionDesc: "今の物を「〇〇1」として残し、同じ物を引用した「〇〇2」を横に作る。並べ直すのは 2 の中で",
   addToGroup: "別のグループにも入れる…",
   removeFromGroup: "このグループから外す",

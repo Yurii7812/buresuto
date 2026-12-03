@@ -9,6 +9,7 @@ function fakeHost() {
   const records = new Map<string, string>();
   const attached: string[] = [];
   const kinds: string[] = [];
+  const inbox: string[] = [];
   let n = 0;
   const mk = (title: string, body: string, near: string | null = null) => {
     const id = "n" + ++n;
@@ -28,11 +29,21 @@ function fakeHost() {
     setBody: (id, b) => (nodes.get(id)!.body = b),
     attachToDay: async (ymd, name) => void attached.push(ymd + "/" + name),
     addKinds: (k) => kinds.push(...k),
+    toInbox: async (m, photo) => void inbox.push(m.id + ":" + m.text + (photo ? ":" + photo.name : "")),
   };
-  return { host, nodes, links, records, attached, kinds };
+  return { host, nodes, links, records, attached, kinds, inbox };
 }
 
 describe("スマホの取り込み(2026-11-28)", () => {
+  it("チャット(修正25)は受信箱へ。写真が来ていなければ次の取り込みで", async () => {
+    const h = fakeHost(), st = emptyPhoneState();
+    const r = await importPhone([f("chat-1.json", { type: "chat", id: "c1", at: "2026-12-04 10:00:00", text: "牛乳" }), f("chat-2.json", { type: "chat", id: "c2", at: "2026-12-04 10:01:00", text: "", photo: "p.jpg" })], st, h.host);
+    expect(h.inbox).toEqual(["c1:牛乳"]);
+    expect(r.names).toContain("chat-1.json");
+    expect(r.names).not.toContain("chat-2.json");
+    await importPhone([f("chat-2.json", { type: "chat", id: "c2", at: "2026-12-04 10:01:00", text: "", photo: "p.jpg" }), { name: "p.jpg", data: new Uint8Array([1]) }], st, h.host);
+    expect(h.inbox).toEqual(["c1:牛乳", "c2::p.jpg"]);
+  });
   it("メモ帳・日記・時系列記録は、その日の記録ノートに時刻つきで", async () => {
     const h = fakeHost(), st = emptyPhoneState();
     const r = await importPhone(

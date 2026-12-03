@@ -93,6 +93,10 @@ export class AiBridge {
           parts.push(row(T.aiLocal, i.local));
           parts.push(row(T.aiLocalCmd, `claude mcp add --transport http buresuto ${i.local}`));
         }
+        // スマホの受け口(修正25)。スマホのアプリに入れる
+        const phoneBox = h("div");
+        parts.push(phoneBox);
+        void api().phoneLink().then((u) => u && phoneBox.replaceChildren(row(T.aiPhoneLink, u, T.aiPhoneLinkHelp)));
         parts.push(h("p", { class: "small ai-warn", text: T.aiWarn }));
       }
       parts.push(ngBox);

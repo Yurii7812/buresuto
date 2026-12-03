@@ -62,7 +62,7 @@ const idOf = (t: string) => Object.entries(mdFiles()).find(([, s]) => s.includes
 
 
 // ---------- スマホ用アプリの画面(2026-11-28)。ブラウザでも動く形(保存先は localStorage)で、タスクを試す ----------
-test("スマホの画面: タスクを書く(期限・繰り返し)・済みにすると繰り返しは次の期限・済みでない物は残る", async () => {
+test("スマホの画面: 最初はチャット(未送信の印)。前の記録のタスクも開いて書ける", async () => {
   const url = "file://" + path.resolve("android/app/src/main/assets/phone/index.html");
   const [ph] = await Promise.all([
     app.waitForEvent("window"),
@@ -72,31 +72,25 @@ test("スマホの画面: タスクを書く(期限・繰り返し)・済みに�
     }, url),
   ]);
   await ph.waitForSelector(".tabs");
-  await ph.locator('.tabs button[data-t="task"]').click();
+  // 修正25: 最初はチャット。書いた物は受信箱(chat-*.json)に置き、受け口が無いうちは「未送信」
+  await expect(ph.locator("#ttl")).toHaveText("チャット");
+  await ph.locator("#chat-in").fill("牛乳を買う");
+  await ph.locator("#chat-send").click();
+  await expect(ph.locator("#chat-list .entry")).toHaveCount(1);
+  await expect(ph.locator("#chat-list .st")).toHaveText("未送信");
+  // 前の記録(タスクなど)はチャットの上から開ける
+  await ph.locator('#chat-old [data-old="task"]').click();
   await expect(ph.locator("#ttl")).toHaveText("タスク");
   // 期限なし
   await ph.locator("#task-in").fill("牛乳を買う");
   await ph.locator("#task-send").click();
-  // 期限あり・毎週
-  await ph.locator("#task-due").fill("2026-12-01");
-  await ph.locator("#task-rep").selectOption("weekly");
-  await ph.locator("#task-in").fill("ゴミ出し");
-  await ph.locator("#task-send").click();
-  await expect(ph.locator(".task")).toHaveCount(2);
-  await expect(ph.locator(".task", { hasText: "ゴミ出し" }).locator(".meta")).toContainText("2026-12-01");
-  // 繰り返しを済みに → 次の期限
-  await ph.locator(".task", { hasText: "ゴミ出し" }).locator("input[type=checkbox]").click();
-  await expect(ph.locator(".task", { hasText: "ゴミ出し" }).locator(".meta")).toContainText("2026-12-08");
-  // ふつうのを済みに → 「済み」へ
-  await ph.locator(".task", { hasText: "牛乳" }).locator("input[type=checkbox]").click();
   await expect(ph.locator(".task")).toHaveCount(1);
-  await ph.locator('[data-tf="done"]').click();
-  await expect(ph.locator(".task.done", { hasText: "牛乳" })).toHaveCount(1);
+  // 期限・繰り返しのタスクは修正25 の 3 段目(タスク)で作り直す
   // 受信箱に書いたもの(PC が取り込む形)
   const files = await ph.evaluate(() => Object.keys(JSON.parse(localStorage.getItem("yn:files") || "{}")));
-  expect(files.filter((n: string) => n.startsWith("task-")).length).toBe(2);
-  expect(files.filter((n: string) => n.startsWith("taskdone-")).length).toBe(2);
+  expect(files.filter((n: string) => n.startsWith("task-")).length).toBe(1);
+  expect(files.filter((n: string) => n.startsWith("chat-")).length).toBe(1);
   await ph.screenshot({ path: path.join(shots || process.env.TMPDIR || tmpdir(), "60-phone-task.png") });
-  // タブは メモ帳・日記・ノート・紙・タスク・写真(録音は無い)
-  await expect(ph.locator(".tabs button")).toHaveText([/メモ帳/, /日記/, /ノート/, /紙/, /タスク/, /写真/]);
+  // タブは チャット・紙 だけ(修正25)
+  await expect(ph.locator(".tabs button")).toHaveText([/チャット/, /紙/]);
 });

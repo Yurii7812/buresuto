@@ -59,6 +59,8 @@ interface Config {
   aiConnect?: { on: boolean; outside: boolean };
   /** URL を変わらないようにする ngrok の鍵とドメイン(2026-12-03) */
   aiNgrok?: NgrokSettings | null;
+  /** スマホの入口の鍵(2026-12-04 修正25。AI の鍵とは別) */
+  phoneToken?: string;
   /** バックアップを置く所(2026-12-03。無ければ ~/BURESUTO-backup) */
   backupRoot?: string;
   /** 紙PKM の OCR(詳細設定) */
@@ -323,7 +325,9 @@ function registerIpc(): void {
   ipcMain.handle("ai:start", async (_e, outside: boolean) => {
     const c = await readConfig();
     const token = c.aiToken ?? randomBytes(18).toString("base64url");
-    await writeConfig({ ...c, aiToken: token, aiConnect: { on: true, outside } });
+    const phoneToken = c.phoneToken ?? randomBytes(18).toString("base64url");
+    await writeConfig({ ...c, aiToken: token, phoneToken, aiConnect: { on: true, outside } });
+    ai().phoneToken = phoneToken;
     return ai().start(token, outside, c.aiNgrok);
   });
   /** ngrok の鍵とドメインを覚える(null で消す)。つないでいれば、つなぎ直す */
@@ -331,8 +335,15 @@ function registerIpc(): void {
     const c = await readConfig();
     const v = ng && ng.authtoken.trim() && normalizeDomain(ng.domain) ? { authtoken: ng.authtoken.trim(), domain: normalizeDomain(ng.domain) } : null;
     await writeConfig({ ...c, aiNgrok: v });
-    if (ai().info.on && c.aiToken) return ai().start(c.aiToken, c.aiConnect?.outside ?? true, v);
+    if (ai().info.on && c.aiToken) return (ai().phoneToken = c.phoneToken ?? null), ai().start(c.aiToken, c.aiConnect?.outside ?? true, v);
     return ai().info;
+  });
+  /** スマホのアプリに入れる受け口の URL(外の URL があればそれ。2026-12-04 修正25) */
+  ipcMain.handle("phone:link", async () => {
+    const i = ai().info, pt = ai().phoneToken;
+    if (!i.on || !pt) return null;
+    const base = (i.public ?? i.local ?? "").replace(/\/mcp\/[^/]+$/, "");
+    return base ? `${base}/phone/${pt}` : null;
   });
   ipcMain.handle("ai:ngrok", async () => {
     const n = (await readConfig()).aiNgrok;

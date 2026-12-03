@@ -5,6 +5,7 @@
 import { estimateTidyLabel, tidyLayout, TIDY_DEFAULTS, type TidyItem } from "./tidy";
 import { packIslands } from "./pack";
 import { newVersion } from "./versions";
+import { addInboxMessage, inboxBoard, inboxEntries, inboxReplies, markInboxDone } from "./inbox";
 import { LINK_KINDS, ROOT_ID, type LinkKind, type TDNode } from "./types";
 import type { Vault } from "./vault";
 
@@ -37,7 +38,8 @@ export const AI_INSTRUCTIONS = `BURESUTO is the user's note app: an infinite-can
 - Before reorganizing an existing board, call new_version on it and reorganize only inside the new version; write what changed in its "何が変わったか:" node.
 - Keep each decision in one node: when it changes, update_items that node (link a correction note to it); do not chain new "correction" copies.
 - Day boards (記録 › year › month › date) have a center (the date) with five branches: 予定 / 記録 / 相談 / 調べもの / 決定. Put live notes short under 記録 in time order; put the content of consultations and research on the topic's own board and leave only a summary plus a line here.
-- On a big board, read_board with brief: true first, then read_item only what you need.`;
+- On a big board, read_board with brief: true first, then read_item only what you need.
+- "受信箱やって" = sort the inbox: inbox_read, do what each entry asks (tasks, consultations, 修正N, notes on the right board), then inbox_done with where it went and a short reply (the reply is shown on the user's phone).`;
 
 type Json = Record<string, unknown>;
 const S = (d: string) => ({ type: "string", description: d });
@@ -199,6 +201,25 @@ export const AI_TOOLS: { name: string; description: string; inputSchema: Json; r
       "Start the next version of a group before reorganizing it: the group keeps its layout and gets the number 1 (\"X\" → \"X1\"), and a new group \"X2\" is placed beside it, showing the same items as references (not copies). " +
       "Then reorganize inside the new version only (group_items, tidy, summaries) and fill in the \"何が変わったか:\" node. Returns both ids.",
     inputSchema: { type: "object", properties: { board_id: S("the board the group is on"), group_id: S("the group to version") }, required: ["board_id", "group_id"] },
+  },
+  {
+    name: "inbox_read",
+    description:
+      "Read the user's inbox (board 受信箱): everything the user sent from the phone or jotted on the PC, not yet sorted, oldest first (id, time, text, photo). " +
+      "Use it when the user says \"受信箱やって\" (sort the inbox). For each entry, do the work it asks (add a task, a consultation, a 修正N, a note on the right board), then call inbox_done.",
+    inputSchema: { type: "object", properties: { include_done: { type: "boolean", description: "also list entries already sorted (default false)" } } },
+    readOnly: true,
+  },
+  {
+    name: "inbox_done",
+    description:
+      "Mark inbox entries as sorted. The entry itself stays; a small node \"→ destination: reply\" is linked to it, and the reply is shown on the user's phone under their message. " +
+      "dest = where it went (e.g. \"タスク\", \"修正26\", \"数珠制作\", \"今日の相談\"), reply = one short sentence to the user (optional).",
+    inputSchema: {
+      type: "object",
+      properties: { done: { type: "array", items: { type: "object", properties: { id: S("entry id (node id from inbox_read)"), dest: S("where it went"), reply: S("short reply to the user (optional)") }, required: ["id", "dest"] } } },
+      required: ["done"],
+    },
   },
   {
     name: "tidy",
@@ -422,6 +443,40 @@ async function run(host: AiHost, name: string, a: Json): Promise<{ out: unknown;
       need(v.get(g)?.type === "group" && v.itemPos(b, g), "group_id is not a group on this board");
       const r = newVersion(v, b, g, (id) => host.size(b, id));
       return { out: { old: { id: g, title: v.get(g)!.title }, new: { id: r.group.id, title: r.group.title }, what_changed_node: r.changes.id }, changed: `「${r.group.title}」を作りました` };
+    }
+    case "inbox_read": {
+      let list: ReturnType<typeof inboxEntries> = [];
+      v.tx(() => (list = inboxEntries(v)));
+      const all = a.include_done === true;
+      return { out: { board_id: inboxBoard(v), entries: list.filter((e) => all || e.mark.status === "new").map((e) => ({
+        id: e.node.id, at: e.mark.at, from: e.mark.from, text: e.node.title, ...(e.node.file ? { photo: e.node.file } : {}),
+        ...(e.mark.status === "done" ? { done: { dest: e.mark.dest, reply: e.mark.reply } } : {}),
+      })) } };
+    }
+    case "inbox_done": {
+      const done = Array.isArray(a.done) ? (a.done as Json[]) : [];
+      need(done.length, "done is empty");
+      let n = 0;
+      const bad: string[] = [];
+      v.tx(() => {
+        inboxEntries(v);
+        for (const d of done) {
+          const id = str(d.id) ?? "", dest = str(d.dest)?.trim() ?? "";
+          if (dest && markInboxDone(v, id, dest, str(d.reply)?.trim() ?? "")) n++;
+          else bad.push(id);
+        }
+      });
+      return { out: { done: n, ...(bad.length ? { not_inbox_entries: bad } : {}) }, changed: n ? `受信箱の ${n} 件を振り分けました` : undefined };
+    }
+    // ---- スマホとのやりとり(MCP からは呼べない。main がスマホの入口から呼ぶ) ----
+    case "_phone_send": {
+      const id = str(a.id) ?? "", at = str(a.at) ?? "";
+      need(/^[A-Za-z0-9._-]{1,80}$/.test(id) && at, "bad message");
+      const node = addInboxMessage(v, { id, at, text: str(a.text) ?? "", file: str(a.file) });
+      return { out: { ok: true, id }, changed: node ? "スマホから届きました" : undefined };
+    }
+    case "_phone_updates": {
+      return { out: { replies: inboxReplies(v, str(a.since) ?? "") } };
     }
     case "tidy": {
       const b = boardOf(v, a.board_id);
