@@ -178,7 +178,7 @@ const JA = {
   shareInviteHelp: "この 1 行を、入ってほしい人に送ってください(LINE など)。受け取った人は、ブラウザで開くだけで入れます(アプリを入れなくてよい。スマホでも)。BURESUTO のアプリなら、右上「共有」→「共有ボードに入る」に貼ります。このボードだけに入れます。外からの招待は、使えるようになるまで 10〜30 秒かかります(入る側は自動でつなぎ直します)。",
   shareInviteOut: "家の外からも入れる招待",
   shareInviteLan: "同じ Wi-Fi の中だけの招待",
-  shareNoTunnel: (e: string) => `外からの招待は作れませんでした(${e})。cloudflared を入れると作れます: https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/`,
+  shareNoTunnel: (e: string) => `外からの招待は作れませんでした(${e})。自動で入れられなかったときは、cloudflared を手で入れると作れます: https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/`,
   shareCopied: "招待をコピーしました",
   // バックアップ(2026-12-03)
   backupLabel: "バックアップ",
@@ -337,6 +337,9 @@ const JA = {
   color: "色",
   colorNone: "色なし",
   diaryNote: "日記",
+  dayNavigation: "日記の日付移動",
+  dayPrevious: "前の日記",
+  dayNext: "次の日記",
   recordsGroup: "記録",
   recordsBtn: "記録",
   recordsTip: "記録一覧(日記・夢など) (Ctrl+J)",
@@ -409,6 +412,8 @@ const JA = {
   fillNone: "背景なし",
   bundle: "束ねる(Ctrl+G)",
   unbundle: "解く",
+  newVersion: "新しい版を作る",
+  newVersionDesc: "今の物を「〇〇1」として残し、同じ物を引用した「〇〇2」を横に作る。並べ直すのは 2 の中で",
   addToGroup: "別のグループにも入れる…",
   removeFromGroup: "このグループから外す",
   delete: "削除(ゴミ箱へ)",
@@ -789,6 +794,7 @@ export const SHORTCUTS: ShortcutSection[] = [
     items: [
       { keys: [["Ctrl", "D"]], desc: "今日のグループを開く(記録 › 年 › 月 › 日)" },
       { keys: [["Ctrl", "J"]], desc: "記録一覧(日記・夢などを日付順に)" },
+      { keys: [["Ctrl", "Shift", "←"], ["Ctrl", "Shift", "→"]], desc: "前後に記録のある日記へ移る" },
     ],
   },
   {

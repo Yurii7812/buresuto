@@ -5,11 +5,18 @@
 // - 線どうしが同じ向きで近いなら離す。交わるなら浅い角度でなく、立てて交差させる
 // - 線が文字の上を通らない。文字どうしは重ならない
 // 動かすのは movable だけ。fixed(選んでいない物・バックリンクのときのボードの物)は動かさず、よけるだけ。
-import type { Rect } from "./placement";
+import { rectsOverlap, segHitsRect, separateRect, type Rect } from "./placement";
 
 export interface TidyItem {
   id: string;
   r: Rect;
+}
+export interface TidyLabel {
+  from: string;
+  to: string;
+  w: number;
+  h: number;
+  at?: number;
 }
 export interface TidyOptions {
   /** 線でつながっている物どうしの隙間(px) */
@@ -21,6 +28,7 @@ export interface TidyOptions {
   /** ばらつきの出方を変える数 */
   seed: number;
   iterations?: number;
+  labels?: TidyLabel[];
   /** false = つながりから形を作らず、今の並びから直す(バックリンクの札など。初めの置き場所を決めてあるとき) */
   structure?: boolean;
   /** false = 木の形(放射状)を試さない(比べるときの内部用) */
@@ -48,9 +56,64 @@ function rectGap(a: Box, b: Box): { d: number; ax: "x" | "y" | null; gx: number;
 /** 線の端は枠の縁で切る(画面の線と同じ) */
 function clip(A: Box, B: Box): P2 {
   const a = C(A), b = C(B), dx = b.x - a.x, dy = b.y - a.y;
-  const t = Math.min((A.w / 2 + 3) / Math.max(1e-6, Math.abs(dx)), (A.h / 2 + 3) / Math.max(1e-6, Math.abs(dy)), 1);
+  const t = Math.min((A.w / 2 + CLIP_PAD) / Math.max(1e-6, Math.abs(dx)), (A.h / 2 + CLIP_PAD) / Math.max(1e-6, Math.abs(dy)), 1);
   return { x: a.x + dx * t, y: a.y + dy * t };
 }
+const edgeKey = (a: string, b: string) => a < b ? a + "|" + b : b + "|" + a;
+const labelAt = (l: TidyLabel) => Math.min(0.85, Math.max(0.15, l.at ?? 0.5));
+const LABEL_PAD = 12;
+const CLIP_PAD = 4;
+
+export function estimateTidyLabel(from: string, to: string, label: string, size = 15, at?: number): TidyLabel {
+  // 漢字・かなは 1em、英数字はおよそ 0.6em。画面に見えているときは実測値を使う。
+  const width = Array.from(label).reduce((sum, ch) => sum + (/^[\x00-\x7f]$/.test(ch) ? 0.62 : 1), 0);
+  return { from, to, w: width * size + 14, h: size * 1.2 + 6, at };
+}
+
+/** この向きでラベルと両端の物が重ならない最小の中心間距離 */
+function labelDistance(a: Box, b: Box, label: TidyLabel, ux: number, uy: number): number {
+  const radius = (w: number, h: number) => Math.min(w / Math.abs(ux), h / Math.abs(uy));
+  const ca = radius(a.w / 2 + CLIP_PAD, a.h / 2 + CLIP_PAD);
+  const cb = radius(b.w / 2 + CLIP_PAD, b.h / 2 + CLIP_PAD);
+  const extentA = radius((a.w + label.w) / 2 + LABEL_PAD, (a.h + label.h) / 2 + LABEL_PAD);
+  const extentB = radius((b.w + label.w) / 2 + LABEL_PAD, (b.h + label.h) / 2 + LABEL_PAD);
+  const at = labelAt(label);
+  return ca + cb + Math.max(0, (extentA - ca) / at, (extentB - cb) / (1 - at));
+}
+
+function labelBox(a: Box, b: Box, l: TidyLabel): Box {
+  const p = clip(a, b), q = clip(b, a), t = labelAt(l);
+  return { id: edgeKey(l.from, l.to), x: p.x + (q.x - p.x) * t - l.w / 2, y: p.y + (q.y - p.y) * t - l.h / 2, w: l.w, h: l.h };
+}
+
+function collisionPush(a: Box, b: Box): P2 | undefined {
+  const A = C(a), B = C(b);
+  const dx = A.x - B.x, dy = A.y - B.y;
+  const x = (a.w + b.w) / 2 + 6 - Math.abs(dx);
+  const y = (a.h + b.h) / 2 + 6 - Math.abs(dy);
+  if (x <= 0 || y <= 0) return undefined;
+  return x < y
+    ? { x: (Math.sign(dx) || 1) * Math.min(32, x), y: 0 }
+    : { x: 0, y: (Math.sign(dy) || 1) * Math.min(32, y) };
+}
+
+/** 丸めたあと、まだ重なる物だけを空いている最も近い側へ出す。固定物は動かさない。 */
+function finishPositions(movable: Box[], fixed: Box[], positions: Map<string, P2>): Map<string, P2> {
+  const rounded = movable.map((box) => {
+    const pos = positions.get(box.id) ?? box;
+    return { ...box, x: Math.round(pos.x), y: Math.round(pos.y) };
+  });
+  const obstacles = [...fixed, ...rounded];
+  for (const box of rounded) {
+    const others = obstacles.filter((other) => other !== box);
+    if (!others.some((other) => rectsOverlap(box, other))) continue;
+    const { x, y } = separateRect(box, others, 2);
+    box.x = x;
+    box.y = y;
+  }
+  return new Map(rounded.map(({ id, x, y }) => [id, { x, y }]));
+}
+
 function segInter(p: P2, q: P2, r: P2, s: P2): boolean {
   const d = (q.x - p.x) * (s.y - r.y) - (q.y - p.y) * (s.x - r.x);
   if (Math.abs(d) < 1e-9) return false;
@@ -65,12 +128,7 @@ function ptSeg(c: P2, p: P2, q: P2): { d: number; x: number; y: number; t: numbe
   return { d: Math.hypot(c.x - x, c.y - y), x, y, t };
 }
 function hitsBox(p: P2, q: P2, r: Box, m: number): boolean {
-  const L = r.x - m, R = r.x + r.w + m, T = r.y - m, B = r.y + r.h + m;
-  for (let i = 0; i <= 24; i++) {
-    const t = i / 24, x = p.x + (q.x - p.x) * t, y = p.y + (q.y - p.y) * t;
-    if (x > L && x < R && y > T && y < B) return true;
-  }
-  return false;
+  return segHitsRect(p.x, p.y, q.x, q.y, r, m);
 }
 const ang = (p: P2, q: P2) => Math.atan2(q.y - p.y, q.x - p.x);
 /** 2 本の線の向きの違い(0〜90°をラジアンで) */
@@ -84,7 +142,7 @@ const THRU = 0.5; // 線の上の文字を離す強さ
 const VERT = 1.8; // 縦は離れて感じる(縦に詰まらせない)
 const ANCHOR = 0.05; // 最初の形へ戻す強さ
 const HUB = 6; // 線がこれ以上の物は、つながっている物が全員まわりに並べる長さで(× 0.65)
-const DENSE = 1.0; // 込み入った集まりの線を長くする強さ
+const DENSE = 0.55; // 三角形が多い所に足す余白は、箱の幅でなく隙間の設定に比例させる
 const CROSS_PASSES = true; // 交差を減らす仕上げ
 const INFLATE = 1.0; // 詰まった所を広げるときの余白(つながっていない物の隙間 × この割合)
 
@@ -119,10 +177,8 @@ function stressSeed(movable: Box[], fixed: Box[], E: [string, string][], gap: nu
     // 込み入った集まり(線の両端に、同じ物がつながっている = 三角形が多い所)ほど線を長く。
     // 互いにつながり合った物が、全員同じ距離に固まらないように(2026-11-30 利用者「密集しすぎ」)
     const common = nb[i].filter((k) => nb[j].includes(k)).length;
-    const busy = 1 + DENSE * Math.sqrt(common);
-    // 込み入った所は、隙間のつまみを小さくしても、いつもの隙間より詰めない(利用者「12px でほかはちょうどいいのに、ここがごちゃつく」)
-    const g = common ? Math.max(gap, TIDY_DEFAULTS.gap) : gap;
-    const L = Math.max(edgeLen(nodes[i], nodes[j], g) * busy, ring[i], ring[j]) * (1 + jitter * 0.3 * (hash(key + seed) * 2 - 1));
+    const extra = DENSE * Math.sqrt(common) * gap;
+    const L = Math.max(edgeLen(nodes[i], nodes[j]) + extra, ring[i], ring[j]) * (1 + jitter * 0.3 * (hash(key + seed) * 2 - 1));
     adj[i].push({ j, L });
     adj[j].push({ j: i, L });
   }
@@ -204,7 +260,9 @@ function stressSeed(movable: Box[], fixed: Box[], E: [string, string][], gap: nu
     for (let a = 0; a < nm; a++)
       for (let b = a + 1; b < n; b++) {
         const A = nodes[a], B = nodes[b];
-        const ox = (A.w + B.w) / 2 + mx - Math.abs(X[a] - X[b]), oy = (A.h + B.h) / 2 + my - Math.abs(Y[a] - Y[b]);
+        const linked = nb[a].includes(b);
+        const sx = linked ? gap : mx, sy = linked ? gap * 0.75 + 6 : my;
+        const ox = (A.w + B.w) / 2 + sx - Math.abs(X[a] - X[b]), oy = (A.h + B.h) / 2 + sy - Math.abs(Y[a] - Y[b]);
         if (ox <= 0 || oy <= 0) continue;
         moved = true;
         const sa = isMov(b) ? 0.5 : 1, sb = isMov(b) ? 0.5 : 0;
@@ -249,7 +307,7 @@ function stressSeed(movable: Box[], fixed: Box[], E: [string, string][], gap: nu
 }
 
 /** 交差を減らす(上の説明)。P の動く物の左上を直す */
-function reduceCrossings(P: Map<string, Box>, movIds: string[], allIds: string[], E: [string, string][], gap: number, freeGap: number): void {
+function reduceCrossings(P: Map<string, Box>, movIds: string[], allIds: string[], E: [string, string][], gap: number, freeGap: number, labels: TidyLabel[]): void {
   const mov = new Set(movIds);
   const inc = new Map<string, number[]>(allIds.map((id) => [id, []]));
   E.forEach(([a, b], k) => (inc.get(a)?.push(k), inc.get(b)?.push(k)));
@@ -288,6 +346,17 @@ function reduceCrossings(P: Map<string, Box>, movIds: string[], allIds: string[]
       for (const k of inc.get(id)!) {
         const o = E[k][0] === id ? E[k][1] : E[k][0];
         c += rectGap(A, P.get(o)!).d * 0.004;
+      }
+    }
+    const labelRects = labels.map((l) => ({ l, r: labelBox(P.get(l.from)!, P.get(l.to)!, l) }));
+    const moving = ({ l }: (typeof labelRects)[number]) => ids.includes(l.from) || ids.includes(l.to);
+    for (const [i, label] of labelRects.entries()) {
+      const moves = moving(label);
+      for (const id of moves ? allIds : ids) {
+        if (rectsOverlap(label.r, P.get(id)!, 5)) c += 14;
+      }
+      for (const other of labelRects.slice(i + 1)) {
+        if ((moves || moving(other)) && rectsOverlap(label.r, other.r, 5)) c += 18;
       }
     }
     return c;
@@ -361,7 +430,7 @@ function reduceCrossings(P: Map<string, Box>, movIds: string[], allIds: string[]
  * 真ん中は今の場所のまま。かたまりどうし・選ばなかった物とは、重ならないように離す。
  * 当てはまらない(網の目・選ばなかった物とつながっている・つながりが 1 本もない)ときは null。
  */
-function treeLayout(movable: Box[], fixed: Box[], links: [string, string][], o: { gap: number; freeGap: number; jitter: number; seed: number }): Map<string, P2> | null {
+function treeLayout(movable: Box[], fixed: Box[], links: [string, string][], o: { gap: number; freeGap: number; jitter: number; seed: number; labels: Map<string, TidyLabel> }): Map<string, P2> | null {
   const B = new Map(movable.map((b) => [b.id, b]));
   const fixedIds = new Set(fixed.map((b) => b.id));
   const out = new Map<string, string[]>(movable.map((b) => [b.id, []]));
@@ -614,6 +683,18 @@ function treeLayout(movable: Box[], fixed: Box[], links: [string, string][], o: 
       const deeper = (a: string, b: string) => (depth.get(a)! !== depth.get(b)! ? (depth.get(a)! > depth.get(b)! ? a : b) : sub.get(a)! <= sub.get(b)! ? a : b);
       const box = (v: string): Box => ({ id: v, x: P.get(v)!.x - B.get(v)!.w / 2, y: P.get(v)!.y - B.get(v)!.h / 2, w: B.get(v)!.w, h: B.get(v)!.h });
       const edges = [...par].map(([x, pa]) => [pa, x] as [string, string]);
+      const labels = [...o.labels.values()].filter((l) => P.has(l.from) && P.has(l.to));
+      const labelLength = (a: string, b: string): number => {
+        const l = o.labels.get(edgeKey(a, b));
+        if (!l) return 0;
+        const A = P.get(l.from)!, B = P.get(l.to)!;
+        const dx = B.x - A.x, dy = B.y - A.y, length = Math.hypot(dx, dy);
+        return length ? labelDistance(box(l.from), box(l.to), l, dx / length, dy / length) - length : 0;
+      };
+      for (const [a, b] of edges) {
+        const shortfall = labelLength(a, b);
+        if (shortfall > 0) push(b, shortfall + 2);
+      }
       for (let pass = 0; pass < 60; pass++) {
         let moved = false;
         for (let i = 0; i < c.length; i++)
@@ -676,7 +757,17 @@ function treeLayout(movable: Box[], fixed: Box[], links: [string, string][], o: 
       const okIn = (S: Set<string>, top: string, inner: boolean) => {
         const pa = par.get(top)!;
         const gp = rectGap(bb(pa), bb(top));
-        if (gp.ax !== null || gp.d < HG * 0.7) return false;
+        if (gp.ax !== null || gp.d < HG * 0.7 || (o.labels.has(edgeKey(pa, top)) && labelLength(pa, top) > -1)) return false;
+        if (labels.length) {
+          const laid = labels.map((l) => ({ l, r: labelBox(bb(l.from), bb(l.to), l) }));
+          for (const [i, a] of laid.entries()) {
+            const moves = S.has(a.l.from) || S.has(a.l.to);
+            if (c.some((id) => (moves || S.has(id)) && rectsOverlap(a.r, bb(id), 3))) return false;
+            for (const b of laid.slice(i + 1)) {
+              if ((moves || S.has(b.l.from) || S.has(b.l.to)) && rectsOverlap(a.r, b.r, 3)) return false;
+            }
+          }
+        }
         const inS = [...S], out = c.filter((v) => !S.has(v));
         if (inner)
           for (let i = 0; i < inS.length; i++)
@@ -827,24 +918,64 @@ function hasCycle(movable: Box[], links: [string, string][]): boolean {
 }
 
 /** 新しい左上を返す(movable の全部) */
-export function tidyLayout(movableIn: TidyItem[], fixedIn: TidyItem[], links: [string, string][], opts: Partial<TidyOptions> = {}): Map<string, { x: number; y: number }> {
+export function tidyLayout(movable: TidyItem[], fixed: TidyItem[], links: [string, string][], opts: Partial<TidyOptions> = {}): Map<string, P2> {
+  const first = tidyOnce(movable, fixed, links, opts);
+  const gap = opts.gap ?? TIDY_DEFAULTS.gap;
+  // 小さな網を詰めるときは、別の初期配置も試して、空白と交差の少ない案を選ぶ。
+  if (!opts.labels?.length || gap >= TIDY_DEFAULTS.gap || opts.structure === false || fixed.length ||
+      movable.length < 4 || movable.length > 24 || links.length <= movable.length) return first;
+  const labels = opts.labels;
+  const score = (positions: Map<string, P2>) => {
+    const items = movable.map(({ id, r }) => ({ id, r: { ...r, ...positions.get(id) } }));
+    const k = tidyMetrics(items, links);
+    const boxes = new Map(items.map(({ id, r }) => [id, { id, ...r }]));
+    const w = Math.max(...items.map(({ r }) => r.x + r.w)) - Math.min(...items.map(({ r }) => r.x));
+    const h = Math.max(...items.map(({ r }) => r.y + r.h)) - Math.min(...items.map(({ r }) => r.y));
+    const gaps = links.filter(([a, b]) => boxes.has(a) && boxes.has(b)).map(([a, b]) => rectGap(boxes.get(a)!, boxes.get(b)!).d);
+    const rects = labels.filter((l) => boxes.has(l.from) && boxes.has(l.to)).map((l) => labelBox(boxes.get(l.from)!, boxes.get(l.to)!, l));
+    const blocked = rects.reduce((n, r, i) => n + items.filter(({ r: item }) => rectsOverlap(r, item, 5)).length
+      + rects.slice(i + 1).filter((other) => rectsOverlap(r, other, 5)).length, 0);
+    return Math.sqrt(w * h) * 0.55 + gaps.reduce((sum, d) => sum + d, 0) / Math.max(1, gaps.length)
+      + k.cross * 18 + k.shallow * 12 + k.parallel * 12 + k.through * 36 + blocked * 38 + k.overlap * 1000;
+  };
+  let best = first;
+  let cost = score(first);
+  for (const offset of [3, 6]) {
+    const candidate = tidyOnce(movable, fixed, links, { ...opts, seed: (opts.seed ?? TIDY_DEFAULTS.seed) + offset });
+    const next = score(candidate);
+    if (next < cost) {
+      cost = next;
+      best = candidate;
+    }
+  }
+  return best;
+}
+
+function tidyOnce(movableIn: TidyItem[], fixedIn: TidyItem[], links: [string, string][], opts: Partial<TidyOptions>): Map<string, P2> {
   const { gap, freeGap, jitter, seed } = { ...TIDY_DEFAULTS, ...opts };
   const wide = Math.max(gap, freeGap);
   const iters = opts.iterations ?? 250;
   const movable: Box[] = movableIn.map(({ id, r }) => ({ id, ...r }));
   if (!movable.length) return new Map();
+  const allFixed = fixedIn.map(({ id, r }) => ({ id, ...r }));
+  const labels = new Map((opts.labels ?? []).map((l) => [edgeKey(l.from, l.to), l]));
   // ほぼ木のつながりなら、真ん中から放射状に(2026-12-02)
   if (opts.structure !== false && opts.tree !== false) {
-    const t = treeLayout(movable, fixedIn.map(({ id, r }) => ({ id, ...r })), links, { gap, freeGap, jitter, seed });
+    const t = treeLayout(movable, allFixed, links, { gap, freeGap, jitter, seed, labels });
     if (t) {
-      const tree = new Map([...t].map(([id, p]) => [id, { x: Math.round(p.x), y: Math.round(p.y) }]));
+      const tree = finishPositions(movable, allFixed, t);
       // 輪が少しある木は、今までの整理と比べて、線の交差などが少ない方にする
       if (!hasCycle(movable, links)) return tree;
-      const force = tidyLayout(movableIn, fixedIn, links, { ...opts, tree: false });
+      const force = tidyOnce(movableIn, fixedIn, links, { ...opts, tree: false });
       const bad = (m: Map<string, P2>) => {
         const its = [...movableIn.map(({ id, r }) => ({ id, r: { ...r, ...m.get(id) } })), ...fixedIn];
         const k = tidyMetrics(its, links);
-        return k.cross * 10 + k.shallow * 5 + k.through * 6 + k.parallel * 4 + k.overlap * 20;
+        const boxes = new Map(its.map(({ id, r }) => [id, { id, ...r }]));
+        const labelRects = [...labels.values()].filter((l) => boxes.has(l.from) && boxes.has(l.to))
+          .map((l) => labelBox(boxes.get(l.from)!, boxes.get(l.to)!, l));
+        const labelCollisions = labelRects.reduce((n, r, i) =>
+          n + its.filter(({ r: box }) => rectsOverlap(r, box, 3)).length + labelRects.slice(i + 1).filter((box) => rectsOverlap(r, box, 3)).length, 0);
+        return k.cross * 10 + k.shallow * 5 + k.through * 6 + k.parallel * 4 + k.overlap * 20 + labelCollisions * 15;
       };
       return bad(tree) <= bad(force) ? tree : force;
     }
@@ -853,9 +984,10 @@ export function tidyLayout(movableIn: TidyItem[], fixedIn: TidyItem[], links: [s
   const bx0 = Math.min(...movable.map((n) => n.x)), by0 = Math.min(...movable.map((n) => n.y));
   const bx1 = Math.max(...movable.map((n) => n.x + n.w)), by1 = Math.max(...movable.map((n) => n.y + n.h));
   const reach = 500 + wide * 6;
-  const fixed: Box[] = fixedIn
-    .map(({ id, r }) => ({ id, ...r }))
-    .filter((n) => n.x + n.w > bx0 - reach && n.x < bx1 + reach && n.y + n.h > by0 - reach && n.y < by1 + reach);
+  const selectedIds = new Set(movable.map((n) => n.id));
+  const fixedNeighbors = new Set(links.flatMap(([a, b]) => selectedIds.has(a) ? [b] : selectedIds.has(b) ? [a] : []));
+  const fixed = allFixed.filter((n) => fixedNeighbors.has(n.id) ||
+    (n.x + n.w > bx0 - reach && n.x < bx1 + reach && n.y + n.h > by0 - reach && n.y < by1 + reach));
   const all = [...movable, ...fixed];
   const mov = new Set(movable.map((n) => n.id));
   const P = new Map<string, Box>(all.map((n) => [n.id, { ...n }]));
@@ -867,6 +999,7 @@ export function tidyLayout(movableIn: TidyItem[], fixedIn: TidyItem[], links: [s
     seen.add(k);
     E.push([a, b]);
   }
+  const visibleLabels = [...labels.values()].filter((l) => P.has(l.from) && P.has(l.to));
   const adj = new Map<string, string[]>(all.map((n) => [n.id, []]));
   for (const [a, b] of E) (adj.get(a)!.push(b), adj.get(b)!.push(a));
   const jit = (k: string) => 1 + jitter * (hash(k + ":" + seed) * 2 - 1);
@@ -881,9 +1014,9 @@ export function tidyLayout(movableIn: TidyItem[], fixedIn: TidyItem[], links: [s
     b.x = p.x;
     b.y = p.y;
   }
-  // 線の長さは、最初の形での長さを下回らない(子の多い真ん中に、子が引き寄せられて詰まらないように)
+  // 最初の形の間隔を目安にする。ただし、隙間のつまみで小さくできるよう上限を設ける。
   const rest = new Map<string, number>();
-  for (const [a, b] of E) rest.set(a + ">" + b, rectGap(P.get(a)!, P.get(b)!).d);
+  for (const [a, b] of E) rest.set(a + ">" + b, Math.min(rectGap(P.get(a)!, P.get(b)!).d, gap * 3));
   const c0 = movable.reduce((s, n) => ({ x: s.x + C(n).x / movable.length, y: s.y + C(n).y / movable.length }), { x: 0, y: 0 });
   const span = Math.sqrt(movable.reduce((s, n) => s + (n.w + wide * 2) * (n.h + wide * 3), 0));
   // 動く物が関わる線だけで力を見る(どちらの端も fixed の線は、よける相手としてだけ使う)
@@ -921,7 +1054,10 @@ export function tidyLayout(movableIn: TidyItem[], fixedIn: TidyItem[], links: [s
       const A = P.get(a)!, B = P.get(b)!, r = rectGap(A, B), ca = C(A), cb = C(B);
       const L = Math.hypot(cb.x - ca.x, cb.y - ca.y) || 1, ux = (cb.x - ca.x) / L, uy = (cb.y - ca.y) / L;
       const want = Math.max(gap * 1.6 * jit(a + ">" + b) * (1 + 0.6 * uy * uy), (rest.get(a + ">" + b) ?? 0) * 0.95);
-      const f = (r.d - want) * 0.12;
+      const l = labels.get(edgeKey(a, b));
+      const f = l && (ux || uy)
+        ? (L - Math.max(L - r.d + gap * 1.6, labelDistance(P.get(l.from)!, P.get(l.to)!, l, ux, uy))) * 0.18
+        : (r.d - want) * 0.2;
       add(a, ux * f, uy * f);
       add(b, -ux * f, -uy * f);
     }
@@ -952,16 +1088,12 @@ export function tidyLayout(movableIn: TidyItem[], fixedIn: TidyItem[], links: [s
         for (const n of all) {
           if (n.id === a || n.id === b || (!moving && !mov.has(n.id))) continue;
           const N = P.get(n.id)!, c = C(N), h = ptSeg(c, s[0], s[1]);
-          const need = Math.hypot(N.w / 2, N.h / 2) * 0.75 + 10;
-          if (h.d >= need || h.t <= 0 || h.t >= 1) continue;
-          let ux = c.x - h.x, uy = c.y - h.y;
-          const L = Math.hypot(ux, uy);
-          if (L < 1e-3) {
-            ux = -(s[1].y - s[0].y); uy = s[1].x - s[0].x;
-            const M = Math.hypot(ux, uy) || 1;
-            ux /= M; uy /= M;
-          } else (ux /= L, uy /= L);
-          const f = (need - h.d) * THRU;
+          if (h.t <= 0 || h.t >= 1 || !hitsBox(s[0], s[1], N, 6)) continue;
+          const dx = s[1].x - s[0].x, dy = s[1].y - s[0].y, length = Math.hypot(dx, dy) || 1;
+          const sign = (c.x - h.x) * -dy + (c.y - h.y) * dx < 0 ? -1 : 1;
+          const ux = -dy * sign / length, uy = dx * sign / length;
+          const need = Math.abs(ux) * N.w / 2 + Math.abs(uy) * N.h / 2 + 6;
+          const f = Math.min(40, need - h.d) * THRU;
           add(n.id, ux * f, uy * f);
           add(a, -ux * f * 0.3, -uy * f * 0.3);
           add(b, -ux * f * 0.3, -uy * f * 0.3);
@@ -986,10 +1118,33 @@ export function tidyLayout(movableIn: TidyItem[], fixedIn: TidyItem[], links: [s
           add(a, ux * f, uy * f); add(b, ux * f, uy * f);
           add(c, -ux * f, -uy * f); add(d, -ux * f, -uy * f);
         }
+    // 線の文字が別のノードや文字に乗るときは、文字の位置を決める両端へ力を分ける。
+    const labelRects = visibleLabels.map((l) => ({ l, r: labelBox(P.get(l.from)!, P.get(l.to)!, l) }));
+    const moveLabel = (l: TidyLabel, x: number, y: number) => {
+      const t = labelAt(l);
+      add(l.from, x * (1 - t), y * (1 - t));
+      add(l.to, x * t, y * t);
+    };
+    for (const [i, { l, r }] of labelRects.entries()) {
+      for (const id of P.keys()) {
+        if (id === l.from || id === l.to) continue;
+        const shove = collisionPush(r, P.get(id)!);
+        if (!shove) continue;
+        moveLabel(l, shove.x, shove.y);
+        add(id, -shove.x * 0.7, -shove.y * 0.7);
+      }
+      for (const other of labelRects.slice(i + 1)) {
+        const shove = collisionPush(r, other.r);
+        if (!shove) continue;
+        moveLabel(l, shove.x, shove.y);
+        moveLabel(other.l, -shove.x, -shove.y);
+      }
+    }
     // 6. 最初の形(つながりから作った形)へ弱く戻す。形がくずれないように
     for (const n of movable) {
       const sp = seedPos.get(n.id)!, p = P.get(n.id)!;
-      add(n.id, (sp.x - p.x) * ANCHOR, (sp.y - p.y) * ANCHOR);
+      const anchor = opts.structure === false ? ANCHOR : ANCHOR * Math.min(1, gap / TIDY_DEFAULTS.gap);
+      add(n.id, (sp.x - p.x) * anchor, (sp.y - p.y) * anchor);
     }
     for (const n of movable) {
       const f = F.get(n.id)!, p = P.get(n.id)!, L = Math.hypot(f.x, f.y);
@@ -1000,7 +1155,7 @@ export function tidyLayout(movableIn: TidyItem[], fixedIn: TidyItem[], links: [s
   }
   // 交差を減らす(2026-11-30 利用者「この辺がごちゃついてる」: 網の目の集まりの中の線が 16 か所も交わっていた)。
   // 交差に関わる物を、近くの物と入れ替える・つながっている物の真ん中のまわりへ移す、を試し、良くなるときだけ採る
-  if (CROSS_PASSES) reduceCrossings(P, movable.map((n) => n.id), all.map((n) => n.id), E, gap, freeGap);
+  if (CROSS_PASSES) reduceCrossings(P, movable.map((n) => n.id), all.map((n) => n.id), E, gap, freeGap, visibleLabels);
   // 仕上げ: 線の上の文字を線の外へ出し、文字どうしの重なりをなくす
   for (let it = 0; it < 80; it++) {
     let moved = false; // 線から外した・重なりを外した、のどちらかがあれば、もう一回
@@ -1091,7 +1246,7 @@ export function tidyLayout(movableIn: TidyItem[], fixedIn: TidyItem[], links: [s
     N.x = bx;
     N.y = by;
   }
-  return new Map(movable.map((n) => [n.id, { x: Math.round(P.get(n.id)!.x), y: Math.round(P.get(n.id)!.y) }]));
+  return finishPositions(movable, allFixed, P);
 }
 
 /** 確かめ用: 線どうしが同じ向きで重なる数・交差の数・浅い交差の数・線が文字の上を通る数・文字の重なりの数 */

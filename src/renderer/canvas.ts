@@ -1,8 +1,8 @@
 // 無限キャンバス(SPEC 4.2)。1 つのグループの中身(所属 + 引用)とペンの線を描き、操作をデータの操作に翻訳する。
-import { freeOffset, gap, placeAround, segHitsRect, type Rect } from "../core/placement";
+import { freeOffset, gap, placeAround, segHitsRect, separateRect, type Rect } from "../core/placement";
 import { flattenOutline, layoutOutline, layoutPastedOutline, parseOutlineGraph, type OutlineLink, type OutlineNode } from "../core/outline";
 import { alignItems, arrangeInOrder, resolveOverlaps, spreadFrom, type ArrItem, type SortShape } from "../core/arrange";
-import { tidyLayout, TIDY_DEFAULTS, type TidyItem, type TidyOptions } from "../core/tidy";
+import { estimateTidyLabel, tidyLayout, TIDY_DEFAULTS, type TidyItem, type TidyOptions } from "../core/tidy";
 import { fromJsonCanvas, toOutlineText } from "../core/share";
 import { readZipEntry } from "./unzip";
 import { CARD_H, CARD_W } from "../core/spreadLayout";
@@ -24,6 +24,8 @@ import { autoGroupTitle } from "../core/grouptitle";
 import { anchorText, citeOf, parseCite } from "../core/cite";
 import { currentClip, setClip, type PassageClip } from "./clip";
 import { allTags, splitTags } from "../core/tags";
+import { isLongText } from "../core/textwrap";
+import { newVersion } from "../core/versions";
 
 export interface View {
   x: number; // 画面 = 世界 * z + (x, y)
@@ -1120,6 +1122,7 @@ export class Canvas {
         }
       }
       el.append(label);
+      if (isLongText(n.title)) el.classList.add("long"); // 折り返す長さの文は左寄せ(修正23)
       if (n.body.trim()) el.append(h("span", { class: "bodymark", title: T.hasBody, "data-act": "body" }, "¶"));
     } else if (n.type === "note") {
       // ノートはタイトルだけ。中身はクリックして開いたときにだけ見せる(2026-11-23 利用者)
@@ -1277,7 +1280,10 @@ export class Canvas {
     const linesG = svg("g", { class: "edge-lines", mask: `url(#${this.edgeMask})` });
     const labelsG = svg("g", { class: "edge-labels" });
     this.edgesSvg.append(linesG, labelsG);
-    const labels: SVGGElement[] = [];
+    const labels: {
+      element: SVGGElement; edge: SVGGElement; position: (at: number) => Pt;
+      start: Pt; end: Pt; at: number; manual: boolean;
+    }[] = [];
     for (const e of geom) {
       const { l, p1, p2, ends } = e;
       const sel = this.edgeSel.has(e.key);
@@ -1302,22 +1308,25 @@ export class Canvas {
       if (l.label) {
         // 線の上の文字(2026-11-24 統合仕様 6): 文章と同じ大きさ・不透明な薄い灰色の背景・いつも水平。ドラッグで線に沿って動く
         const at = this.labelAt(e.key, l);
-        const lp = route ? pointAlong(route, at) : { x: p1.x + (p2.x - p1.x) * at, y: p1.y + (p2.y - p1.y) * at };
-        const x = Math.round(lp.x * 10) / 10, y = Math.round(lp.y * 10) / 10;
-        const lg = svg("g", { class: `elabel${sel ? " selected" : ""}`, "data-from": e.from, "data-to": e.to, transform: `translate(${x},${y})` }) as SVGGElement;
+        const position = (fraction: number) => route ? pointAlong(route, fraction) : {
+          x: p1.x + (p2.x - p1.x) * fraction,
+          y: p1.y + (p2.y - p1.y) * fraction,
+        };
+        const lg = svg("g", { class: `elabel${sel ? " selected" : ""}`, "data-from": e.from, "data-to": e.to }) as SVGGElement;
         const bg = svg("rect", { class: "elabel-bg", rx: 4 });
         const t = svg("text", { class: "edgelabel", "text-anchor": "middle", "dominant-baseline": "central" });
         if (l.size) t.style.fontSize = l.size + "px";
         t.textContent = l.label;
         lg.append(bg, t);
         labelsG.append(lg);
-        labels.push(lg);
-        (lg as unknown as { _at: Pt })._at = { x, y };
+        labels.push({ element: lg, edge: g, position, start: ends.start, end: ends.end,
+          at, manual: l.at !== undefined || this.labelAtLive?.key === e.key });
       }
     }
     // 文字の背景を、文字の大きさに合わせる
     const holes: Rect[] = [];
-    for (const lg of labels) {
+    const nodeBoxes = obstacles.map(([id, r]) => this.visualBox(id, r));
+    for (const { element: lg, edge, position, start, end, at, manual } of labels.sort((a, b) => Number(b.manual) - Number(a.manual))) {
       const bb = lg.querySelector("text")!.getBBox();
       const bg = lg.querySelector("rect")!;
       const r = { x: bb.x - 7, y: bb.y - 3, w: bb.width + 14, h: bb.height + 6 };
@@ -1325,8 +1334,52 @@ export class Canvas {
       bg.setAttribute("y", String(r.y));
       bg.setAttribute("width", String(r.w));
       bg.setAttribute("height", String(r.h));
-      const at = (lg as unknown as { _at: Pt })._at;
-      holes.push({ x: r.x + at.x, y: r.y + at.y, w: r.w, h: r.h });
+      // 手で置いた文字はその位置を使う。自動の文字は空いている線上の点を探す。
+      const rectAt = (p: Pt) => ({ ...r, x: r.x + p.x, y: r.y + p.y });
+      const fits = (p: Pt) => {
+        const label = rectAt(p);
+        return nodeBoxes.every((box) => gap(label, box) >= 4) && holes.every((box) => gap(label, box) >= 4);
+      };
+      let point = position(at);
+      if (!manual) {
+        // インラインの文字で線全体や端の印が隠れないよう、左右に線が残る場所を使う。
+        const endpoint = (p: Pt): Rect => ({ ...p, w: 0, h: 0 });
+        const inline = (p: Pt) => {
+          const box = rectAt(p);
+          return gap(box, endpoint(start)) >= 10 && gap(box, endpoint(end)) >= 10 && fits(p);
+        };
+        const anchors = [0, -0.05, 0.05, -0.1, 0.1, -0.15, 0.15, -0.2, 0.2, -0.25, 0.25, -0.3, 0.3]
+          .map((offset) => Math.max(0.15, Math.min(0.85, at + offset))).map(position);
+        const onLine = anchors.find(inline);
+        if (onLine) point = onLine;
+        else {
+          // 狭ければ、線の直近の空きに置いてみじかい引き出し線で示す。
+          const dx = end.x - start.x, dy = end.y - start.y;
+          const length = Math.hypot(dx, dy);
+          const nx = length ? -dy / length : 0, ny = length ? dx / length : 1;
+          const margin = (Math.abs(nx) * r.w + Math.abs(ny) * r.h) / 2 + 6;
+          let anchor = point;
+          let best: { anchor: Pt; point: Pt; cost: number } | undefined;
+          for (const p of anchors) {
+            for (const sign of [-1, 1]) {
+              const candidate = { x: p.x + nx * margin * sign, y: p.y + ny * margin * sign };
+              if (!fits(candidate)) continue;
+              const cost = Math.hypot(candidate.x - point.x, candidate.y - point.y);
+              if (!best || cost < best.cost) best = { anchor: p, point: candidate, cost };
+            }
+          }
+          if (best) ({ anchor, point } = best);
+          else {
+            const label = rectAt(anchor);
+            const moved = separateRect(label, [...nodeBoxes, ...holes], 5);
+            point = { x: anchor.x + moved.x - label.x, y: anchor.y + moved.y - label.y };
+          }
+          edge.append(svg("line", { class: "edge-label-leader", x1: anchor.x, y1: anchor.y, x2: point.x, y2: point.y }));
+        }
+      }
+      const rounded = { x: Math.round(point.x * 10) / 10, y: Math.round(point.y * 10) / 10 };
+      lg.setAttribute("transform", `translate(${rounded.x},${rounded.y})`);
+      holes.push(rectAt(rounded));
     }
     // マスク: ノード(枠は除く)と線の文字の所は、線を描かない。線の端・矢印・括弧はノードの少し外なので消えない
     const fr = this.frameIds();
@@ -2824,9 +2877,19 @@ export class Canvas {
       ...this.arrItems().filter((i) => !this.selection.has(i.id)),
       ...this.v.strokesOf(this.group).map((st, k) => ({ id: "\u0000stroke" + k, r: strokeBox(st) })),
     ];
-    const here = new Set(this.rects.keys());
-    const links = [...here].flatMap((id) => (this.v.get(id)?.links ?? []).filter((l) => here.has(l.to)).map((l) => [id, l.to] as [string, string]));
-    const moves = tidyLayout(picked, fixed, links, tidyPrefs);
+    const edges = this.edgeGeom();
+    const links = edges.map(({ from, to }): [string, string] => [from, to]);
+    const measured = new Map([...this.edgesSvg.querySelectorAll<SVGRectElement>(".elabel-bg")].map((rect) =>
+      [rect.parentElement!.getAttribute("data-from") + ">" + rect.parentElement!.getAttribute("data-to"), rect] as const));
+    const labels = edges.flatMap(({ from, to, l, key }) => {
+      if (!l.label) return [];
+      const rect = measured.get(key);
+      return rect
+        ? [{ from, to, w: Number(rect.getAttribute("width")), h: Number(rect.getAttribute("height")), at: l.at }]
+        : [estimateTidyLabel(from, to, l.label, l.size, l.at)];
+    });
+    const moves = tidyLayout(picked.map(({ id, r }) => ({ id, r: this.visualBox(id, r) })),
+      fixed.map(({ id, r }) => ({ id, r: this.visualBox(id, r) })), links, { ...tidyPrefs, labels });
     for (const p of picked) {
       const m = moves.get(p.id);
       if (m && m.x === Math.round(p.r.x) && m.y === Math.round(p.r.y)) moves.delete(p.id);
@@ -3588,7 +3651,8 @@ export class Canvas {
       { label: T.cutShort, hint: "Ctrl+X", desc: T.cutDesc, action: () => this.copySelection(ids, true) },
     ];
     if (this.host.openBeside && !many) more.push({ label: T.mBeside, hint: n.type === "group" ? "中ボタン" : undefined, action: () => this.host.openBeside!(id) });
-    if (!many && !isRef && n.type === "group") more.push({ label: T.rename, action: () => this.renameGroup(id) }, { label: T.unbundle, desc: T.unbundleDesc, action: () => this.v.unbundle(id) });
+    if (!many && !isRef && n.type === "group") more.push({ label: T.rename, action: () => this.renameGroup(id) }, { label: T.unbundle, desc: T.unbundleDesc, action: () => this.v.unbundle(id) },
+      { label: T.newVersion, desc: T.newVersionDesc, action: () => { const r = newVersion(this.v, this.group, id, (i) => this.rects.get(i) ?? { w: 160, h: 44 }); this.renderNow(); this.setSelection([r.group.id]); } });
     if (!many && !isRef && n.type === "frame") more.push({ label: T.rename, action: () => this.renameFrame(id) });
     if (!many && !isRef && n.type === "text" && n.file) more.push({ label: T.rename, action: () => this.editText(id) });
     if (!many && !isRef && n.type === "text" && n.cite) more.push({ label: T.citeToPlain, action: () => this.v.update(id, { title: this.citeText(n), cite: null }) });

@@ -45,11 +45,22 @@ export function dayGroups(v: Vault): { id: string; date: string; title: string }
   return out.sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
 }
 
+function preferredDay(v: Vault, list: ReturnType<typeof dayGroups>): string | null {
+  const under = list.find((d) => v.parentsOf(d.id).some((g) => v.get(g)?.title === d.date.slice(0, 7)));
+  return (under ?? list[0])?.id ?? null;
+}
+
 /** その日の日付グループ(月のグループの下にあるものを先に) */
 export function findDayGroup(v: Vault, date: string): string | null {
-  const list = dayGroups(v).filter((d) => d.date === date);
-  const under = list.find((d) => v.parentsOf(d.id).some((g) => v.get(g)?.title === date.slice(0, 7)));
-  return (under ?? list[0])?.id ?? null;
+  return preferredDay(v, dayGroups(v).filter((d) => d.date === date));
+}
+
+/** 同じ日は飛ばし、前後に記録のある日へ進む。 */
+export function adjacentDays(v: Vault, date: string): [string | null, string | null] {
+  const list = dayGroups(v);
+  const before = list.findLast((d) => d.date < date)?.date;
+  const after = list.find((d) => d.date > date)?.date;
+  return [preferredDay(v, list.filter((d) => d.date === before)), preferredDay(v, list.filter((d) => d.date === after))];
 }
 
 /** 日のグループの中の、その種類のノート(古い名前「日記」だけのものも見つける)。except は除く */

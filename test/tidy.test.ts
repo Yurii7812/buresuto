@@ -219,3 +219,52 @@ describe("整理: 深い鎖でも止まらない(2026-12-03)", () => {
     expect(k.overlap).toBe(0);
   });
 });
+
+describe("線のラベルを含む整理", () => {
+  it("長いラベルの線だけに余白を足し、短い線は近くに寄せる", () => {
+    const items = [
+      { id: "hub", r: { x: 0, y: 0, w: 80, h: 30 } },
+      { id: "labeled", r: { x: 900, y: 0, w: 80, h: 30 } },
+      { id: "plain", r: { x: -900, y: 0, w: 80, h: 30 } },
+    ];
+    const links: [string, string][] = [["hub", "labeled"], ["hub", "plain"]];
+    const label = { from: "hub", to: "labeled", w: 200, h: 28, at: 0.25 };
+    const placed = apply(items, tidyLayout(items, [], links, { gap: 16, labels: [label] }));
+    const [hub, related, plain] = placed.map((i) => i.r);
+    expect(tidyMetrics(placed, links).overlap).toBe(0);
+    expect(Math.hypot(plain.x - hub.x, plain.y - hub.y)).toBeLessThan(180);
+    const dx = related.x - hub.x, dy = related.y - hub.y;
+    const clip = Math.min(44 / Math.abs(dx), 19 / Math.abs(dy), 1);
+    const at = clip + (1 - 2 * clip) * label.at;
+    const center = { x: hub.x + hub.w / 2 + dx * at, y: hub.y + hub.h / 2 + dy * at };
+    for (const node of [hub, related, plain]) {
+      expect(Math.abs(center.x - node.x - node.w / 2) >= (node.w + label.w) / 2 ||
+        Math.abs(center.y - node.y - node.h / 2) >= (node.h + label.h) / 2).toBe(true);
+    }
+    expect(Math.hypot(dx, dy)).toBeLessThan(600);
+  });
+});
+
+it("短い隙間で幅の大きいノードを含む網を詰めても、文字付きの線がつぶれない", () => {
+  const items: TidyItem[] = [
+    { id: "jiimonwm8a", r: { x: 321, y: 174, w: 120, h: 43 } },
+    { id: "2vee9jvbik", r: { x: -70, y: 470, w: 120, h: 43 } },
+    { id: "418168avb4", r: { x: -416, y: 404, w: 221, h: 43 } },
+    { id: "7me8hh7isg", r: { x: -184, y: 78, w: 383, h: 28 } },
+    { id: "mmmucagej9", r: { x: 212, y: 43, w: 340, h: 28 } },
+    { id: "fa328e8dkw", r: { x: 160, y: 276, w: 279, h: 28 } },
+    { id: "fotyrthidh", r: { x: -406, y: 18, w: 369, h: 28 } },
+    { id: "byzslk2de1", r: { x: -24, y: -461, w: 179, h: 43 } },
+    { id: "4zrqmen7ur", r: { x: -827, y: 204, w: 549, h: 28 } },
+    { id: "9k9ni9px4z", r: { x: -152, y: 392, w: 459, h: 28 } },
+    { id: "4iuw745g7k", r: { x: 388, y: 90, w: 414, h: 28 } },
+    { id: "fw20l0o2fx", r: { x: -529, y: -464, w: 429, h: 28 } },
+  ];
+  const pairs: [number, number][] = [[0, 2], [1, 2], [3, 4], [3, 5], [3, 6], [3, 7], [3, 8], [3, 9], [3, 10], [3, 11], [4, 0], [5, 1], [6, 2], [8, 2], [9, 1], [10, 0], [11, 7]];
+  const links: [string, string][] = pairs.map(([a, b]) => [items[a].id, items[b].id]);
+  const labels = links.slice(0, 2).map(([from, to], i) => ({ from, to, w: i ? 90 : 149, h: 28 }));
+  const after = apply(items, tidyLayout(items, [], links, { gap: 12, labels }));
+  const height = (xs: TidyItem[]) => Math.max(...xs.map((x) => x.r.y + x.r.h)) - Math.min(...xs.map((x) => x.r.y));
+  expect(height(after)).toBeLessThan(height(items) * 0.72);
+  expect(tidyMetrics(after, links)).toMatchObject({ overlap: 0, shallow: 0 });
+});

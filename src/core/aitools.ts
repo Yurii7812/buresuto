@@ -2,7 +2,9 @@
 // 「画像とかもぽんって」「AIが適宜色んなところに入れられるように」。範囲は保管フォルダ全部)。
 // MCP の道具の中身。画面にも Electron にも依存しない(試験は一時的な Vault で)。
 // 1 回の道具の呼び出し = 1 回の Ctrl+Z で戻る。
-import { tidyLayout, TIDY_DEFAULTS, type TidyItem } from "./tidy";
+import { estimateTidyLabel, tidyLayout, TIDY_DEFAULTS, type TidyItem } from "./tidy";
+import { packIslands } from "./pack";
+import { newVersion } from "./versions";
 import { LINK_KINDS, ROOT_ID, type LinkKind, type TDNode } from "./types";
 import type { Vault } from "./vault";
 
@@ -10,6 +12,7 @@ export interface AiHost {
   v: Vault;
   /** その物の、そのボードでの大きさ(画面に出ていれば本物、無ければ見積もり) */
   size(group: string, id: string): { w: number; h: number };
+  labelSize?(text: string, size: number): { w: number; h: number };
   /** URL の画像を取ってきて添付にする。保管フォルダの中の場所(assets/…)を返す */
   fetchImage(url: string): Promise<{ rel: string; name: string }>;
 }
@@ -26,8 +29,15 @@ export const AI_INSTRUCTIONS = `BURESUTO is the user's note app: an infinite-can
 - Before working, find and read the board titled "AI操作マニュアル" (the user's own rules for AI; search for it). Keep the user's words ("私:") apart from your own notes, link new records to related old ones, and never delete a record because it later turns out wrong: add a correction node instead.
 - Pictures you made yourself (charts, collages): put them on a board with add_items image_base64 (small) or, for big ones when you can send HTTP requests, upload the bytes to POST <this server URL, /mcp/ replaced by /upload/>?name=x.png and pass the returned "asset" as image_asset. Say so honestly if neither is possible; do not claim the image was added.
 - If the user says "BURESUTOの修正をやっておいて" (or "ブレストの修正やっといて"): open the board titled "BURESUTOの修正" (the user's change-request board; "BURESUTO" is an older name) and read its node "AI向け：ここから読む". Do the red "修正N" items that are not yet grouped (a "修正N" board means done), lowest number first. Write what you did in a brown (fill 2) child node starting with "AIの対応:". Whether an item counts as done is the user's decision.
-- Start with list_boards or search, then read_board before changing a board. Prefer add_items with links so new knowledge hangs off the right existing item; images: give image_url (a direct link to a .jpg/.png, e.g. from Wikimedia upload.wikimedia.org).
-- Every tool call is one undo step for the user (Ctrl+Z). Do not delete or move the user's items unless asked.`;
+- Start with read_overview for the target board, or root if unknown. Search related records with alternatives, a small limit, and compact: true. Read only relevant items. Use list_boards for a whole-vault inventory.
+- Batch new items, references and links in add_items. Omit coordinates to lay out only additions automatically.
+- Every tool call is one undo step for the user (Ctrl+Z). Do not delete or move the user's items unless asked.
+- Layout is the app's job: never pass x/y. You write short text (one idea per node) and decide meaning: which items belong together (group_items), what each layer says (a one-line summary at the top of each group), and where a decision lives.
+- Reading should work top-down: the upper boards hold summaries and references, details sit below. When a hub has more than about 7 children or a board mixes topics, group them by meaning with group_items (with from = the hub and a summary) instead of adding more siblings.
+- Before reorganizing an existing board, call new_version on it and reorganize only inside the new version; write what changed in its "何が変わったか:" node.
+- Keep each decision in one node: when it changes, update_items that node (link a correction note to it); do not chain new "correction" copies.
+- Day boards (記録 › year › month › date) have a center (the date) with five branches: 予定 / 記録 / 相談 / 調べもの / 決定. Put live notes short under 記録 in time order; put the content of consultations and research on the topic's own board and leave only a summary plus a line here.
+- On a big board, read_board with brief: true first, then read_item only what you need.`;
 
 type Json = Record<string, unknown>;
 const S = (d: string) => ({ type: "string", description: d });
@@ -41,15 +51,30 @@ export const AI_TOOLS: { name: string; description: string; inputSchema: Json; r
     readOnly: true,
   },
   {
+    name: "read_overview",
+    description: "Read a compact board overview: summary nodes, parent identities, and immediate subjects. Defaults to home.",
+    inputSchema: { type: "object", properties: { board_id: S("board id (default root)"), limit: N("maximum subjects per page (default 8, max 20)"), offset: N("subject offset") } },
+    readOnly: true,
+  },
+  {
     name: "search",
-    description: "Full-text search over all items (titles and note bodies). Returns ids, titles, types and the boards they are in.",
-    inputSchema: { type: "object", properties: { query: S("words to search for") }, required: ["query"] },
+    description: "Search titles and note bodies. For related records, supply alternate terms and a small limit.",
+    inputSchema: { type: "object", properties: {
+      query: S("words to match together"),
+      alternatives: { type: "array", items: S("another name or spelling"), maxItems: 6 },
+      limit: N("max results (1–40)"),
+      compact: { type: "boolean", description: "short snippets and parent board titles" },
+    }, required: ["query"] },
     readOnly: true,
   },
   {
     name: "read_board",
     description: "Read one board: every item (id, type, title, colors, position x/y = top-left, size w/h, image file) and every line between them. Use board_id \"root\" for the home board.",
-    inputSchema: { type: "object", properties: { board_id: S("board id"), include_bodies: { type: "boolean", description: "also return note bodies (default false: first 200 chars)" } }, required: ["board_id"] },
+    inputSchema: { type: "object", properties: {
+      board_id: S("board id"),
+      include_bodies: { type: "boolean", description: "also return note bodies (default false: first 200 chars)" },
+      brief: { type: "boolean", description: "short list only: id, type and the first 40 characters of each title, plus lines as [from, to]. No positions or bodies. Use it first on big boards, then read_item what you need" },
+    }, required: ["board_id"] },
     readOnly: true,
   },
   {
@@ -62,7 +87,7 @@ export const AI_TOOLS: { name: string; description: string; inputSchema: Json; r
     name: "add_items",
     description:
       "Add items (and lines) to a board in one step. Each item may have a `key` so lines and `inside` can refer to it before it has an id. " +
-      "Lines may connect new items (by key) and existing items (by id). Images: set image_url (the image is downloaded and shown on the canvas; title is its caption/file name). " +
+      "References display existing items by id, without copying. Lines may connect keys or ids. Images: set image_url (the image is downloaded and shown on the canvas; title is its caption/file name). " +
       "Positions are optional: without x/y the new items are placed next to what they are linked to, then laid out neatly (radially around their hub). Returns the new ids.",
     inputSchema: {
       type: "object",
@@ -89,6 +114,10 @@ export const AI_TOOLS: { name: string; description: string; inputSchema: Json; r
             },
           },
         },
+        references: {
+          type: "array",
+          items: { type: "object", properties: { id: S("existing id"), inside: S("board key or id"), x: N("left"), y: N("top") }, required: ["id"] },
+        },
         links: {
           type: "array",
           items: {
@@ -99,7 +128,7 @@ export const AI_TOOLS: { name: string; description: string; inputSchema: Json; r
         },
         layout: { type: "string", enum: ["new", "all", "none"], description: "after adding: lay out only the new items (default), the whole board, or nothing" },
       },
-      required: ["board_id", "items"],
+      required: ["board_id"],
     },
   },
   {
@@ -138,6 +167,40 @@ export const AI_TOOLS: { name: string; description: string; inputSchema: Json; r
     inputSchema: { type: "object", properties: { ids: { type: "array", items: { type: "string" } } }, required: ["ids"] },
   },
   {
+    name: "group_items",
+    description:
+      "Group items on a board by meaning (you decide the grouping; the app makes the groups and lays everything out — never give coordinates). " +
+      "Use it when a hub has many children or a board mixes topics: each group gets a short title, optionally a one-line summary written inside it, and optionally a line from a hub item. " +
+      "Items move into the new group; lines to items left outside stay visible inside as references. One call = one undo.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        board_id: S("the board the items are on now"),
+        groups: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              title: S("group title (short, by meaning)"),
+              ids: { type: "array", items: S("item id on this board") },
+              summary: S("one-line summary of what the group says (optional; written inside, yellow)"),
+              from: S("item on this board to draw a line from to the new group (e.g. the hub), optional"),
+            },
+            required: ["title", "ids"],
+          },
+        },
+      },
+      required: ["board_id", "groups"],
+    },
+  },
+  {
+    name: "new_version",
+    description:
+      "Start the next version of a group before reorganizing it: the group keeps its layout and gets the number 1 (\"X\" → \"X1\"), and a new group \"X2\" is placed beside it, showing the same items as references (not copies). " +
+      "Then reorganize inside the new version only (group_items, tidy, summaries) and fill in the \"何が変わったか:\" node. Returns both ids.",
+    inputSchema: { type: "object", properties: { board_id: S("the board the group is on"), group_id: S("the group to version") }, required: ["board_id", "group_id"] },
+  },
+  {
     name: "tidy",
     description: "Lay out a board neatly: tree-like boards become radial around the central item, with no crossing lines or overlapping text. Optionally only some items.",
     inputSchema: { type: "object", properties: { board_id: S("board id"), ids: { type: "array", items: { type: "string" }, description: "only these (default: all)" } }, required: ["board_id"] },
@@ -172,7 +235,8 @@ function brief(v: Vault, n: TDNode) {
 export async function runAiTool(host: AiHost, name: string, args: Json): Promise<{ text: string; isError?: boolean; changed?: string }> {
   try {
     const r = await run(host, name, args ?? {});
-    return { text: JSON.stringify(r.out, null, 1), changed: r.changed };
+    const compact = name === "read_overview" || name === "add_items" || args?.compact === true || args?.brief === true;
+    return { text: JSON.stringify(r.out, null, compact ? undefined : 1), changed: r.changed };
   } catch (e) {
     return { text: (e as Error).message, isError: true };
   }
@@ -191,13 +255,67 @@ async function run(host: AiHost, name: string, a: Json): Promise<{ out: unknown;
       };
       return { out: walk(ROOT_ID) };
     }
+    case "read_overview": {
+      const b = boardOf(v, a.board_id ?? ROOT_ID);
+      const group = v.get(b)!;
+      const limit = Math.max(1, Math.min(20, Math.trunc(num(a.limit) ?? 8)));
+      const offset = Math.max(0, Math.trunc(num(a.offset) ?? 0));
+      const identify = (n: TDNode) => ({ id: n.id, title: n.id === ROOT_ID ? "ホーム" : n.title.slice(0, 140) });
+      const nodes = (id: string) => v.itemsOf(id).map((m) => v.get(m.id)!);
+      const here = nodes(b);
+      const overview = (items: TDNode[], max: number) => {
+        const text = items.filter((n) => n.type === "text" && !n.file && n.title);
+        const ranked = [...text.filter((n) => n.title.startsWith("AI要約")), ...text.filter((n) => !n.title.startsWith("AI要約") && n.fill === 3),
+          ...text.filter((n) => n.fill === 1), ...text.filter((n) => !n.fill)];
+        return [...new Set(ranked)].slice(0, max).map(identify);
+      };
+      const subjects = here.filter((n) => n.type === "group");
+      return { out: {
+        ...identify(group),
+        parents: v.parentsOf(b).slice(0, 4).map((id) => identify(v.get(id)!)),
+        summary: overview(here, 4),
+        subjects: subjects.slice(offset, offset + limit).map((n) => ({ ...identify(n), summary: overview(nodes(n.id), 2) })),
+        ...(offset + limit < subjects.length ? { next_offset: offset + limit } : {}),
+      } };
+    }
     case "search": {
       const q = str(a.query) ?? "";
       need(q.trim(), "query is empty");
-      return { out: v.index.search(q, 40).map((id) => v.get(id)).filter((n): n is TDNode => !!n).map((n) => ({ ...brief(v, n), ...(n.body ? { body: n.body.slice(0, 160) } : {}) })) };
+      const alternatives = Array.isArray(a.alternatives) ? a.alternatives.slice(0, 6).map(str).filter((q): q is string => !!q?.trim()) : [];
+      const limit = Math.max(1, Math.min(40, Math.trunc(num(a.limit) ?? 40)));
+      const hits = [q, ...new Set(alternatives)].map((term) => v.index.search(term, limit));
+      const ids = new Set<string>();
+      for (let i = 0; i < limit && ids.size < limit; i++) {
+        for (const list of hits) if (list[i] && ids.size < limit) ids.add(list[i]);
+      }
+      const terms = [q, ...alternatives].flatMap((term) => term.normalize("NFKC").toLowerCase().split(/\s+/)).filter(Boolean);
+      const excerpt = (text: string, limit: number) => {
+        const normalized = text.normalize("NFKC").toLowerCase();
+        const at = terms.map((term) => normalized.indexOf(term)).find((i) => i >= 0) ?? 0;
+        const start = Math.min(Math.max(0, at - 30), Math.max(0, text.length - limit));
+        return (start ? "…" : "") + text.slice(start, start + limit) + (start + limit < text.length ? "…" : "");
+      };
+      return { out: [...ids].map((id) => v.get(id)!).map((n) => {
+        if (a.compact !== true) return { ...brief(v, n), ...(n.body ? { body: n.body.slice(0, 160) } : {}) };
+        return {
+          id: n.id, type: typeName(n), title: excerpt(n.title, 100),
+          boards: v.parentsOf(n.id).slice(0, 3).map((id) => ({ id, title: id === ROOT_ID ? "ホーム" : v.get(id)!.title.slice(0, 80) })),
+          ...(n.body ? { snippet: excerpt(n.body, 100) } : {}),
+        };
+      }) };
     }
     case "read_board": {
       const b = boardOf(v, a.board_id);
+      if (a.brief === true) {
+        // 短い一覧(修正23「AI が読む量を減らす」)
+        const here = new Set(v.itemsOf(b).map((m) => m.id));
+        const items = v.itemsOf(b).map((m) => v.get(m.id)).filter((n): n is TDNode => !!n).map((n) => {
+          const t = n.title.replace(/\s+/g, " ");
+          return [n.id, typeName(n), t.length > 40 ? t.slice(0, 40) + "…" : t];
+        });
+        const lines = [...here].flatMap((id) => (v.get(id)?.links ?? []).filter((l) => here.has(l.to)).map((l) => [id, l.to]));
+        return { out: { id: b, title: b === ROOT_ID ? "ホーム" : v.get(b)!.title, items, lines } };
+      }
       const full = a.include_bodies === true;
       const items = v.itemsOf(b).map((m) => {
         const n = v.get(m.id);
@@ -270,6 +388,41 @@ async function run(host: AiHost, name: string, a: Json): Promise<{ out: unknown;
       v.trash(ids);
       return { out: { deleted: ids.length }, changed: `${ids.length} 個を消しました(Ctrl+Z で戻せます)` };
     }
+    case "group_items": {
+      const b = boardOf(v, a.board_id);
+      const groups = Array.isArray(a.groups) ? (a.groups as Json[]) : [];
+      need(groups.length, "groups is empty");
+      const made: { title: string; id: string; items: number }[] = [];
+      const used = new Set<string>();
+      v.tx(() => {
+        for (const g of groups) {
+          const title = str(g.title)?.trim();
+          need(title, "a group has no title");
+          const ids = (Array.isArray(g.ids) ? g.ids : []).map(String).filter((id) => !used.has(id) && v.itemPos(b, id));
+          need(ids.length, `group "${title}": none of the ids are items on this board`);
+          ids.forEach((id) => used.add(id));
+          const gm = v.bundle(b, ids, title!);
+          const sum = str(g.summary)?.trim();
+          if (sum) {
+            const its = v.itemsOf(gm.id);
+            v.create({ type: "text", title: sum, group: gm.id, x: Math.min(...its.map((i) => i.x)), y: Math.min(...its.map((i) => i.y)) - 90, fill: 3 });
+          }
+          const from = str(g.from);
+          if (from && v.itemPos(b, from)) putLink(v, from, gm.id, "line");
+          tidyBoard(host, gm.id, null);
+          made.push({ title: title!, id: gm.id, items: ids.length });
+        }
+        tidyBoard(host, b, null);
+      });
+      return { out: { groups: made }, changed: `${made.length} 個のグループにまとめました` };
+    }
+    case "new_version": {
+      const b = boardOf(v, a.board_id);
+      const g = str(a.group_id) ?? "";
+      need(v.get(g)?.type === "group" && v.itemPos(b, g), "group_id is not a group on this board");
+      const r = newVersion(v, b, g, (id) => host.size(b, id));
+      return { out: { old: { id: g, title: v.get(g)!.title }, new: { id: r.group.id, title: r.group.title }, what_changed_node: r.changes.id }, changed: `「${r.group.title}」を作りました` };
+    }
     case "tidy": {
       const b = boardOf(v, a.board_id);
       const only = Array.isArray(a.ids) ? new Set((a.ids as unknown[]).map(String)) : null;
@@ -313,9 +466,21 @@ function boardLinks(v: Vault, b: string): [string, string][] {
 function tidyBoard(host: AiHost, b: string, only: Set<string> | null): number {
   const all = boardItems(host, b);
   const mv = only ? all.filter((i) => only.has(i.id)) : all;
-  if (mv.length < 2) return 0;
+  if (!mv.length) return 0;
   const fixed = only ? all.filter((i) => !only.has(i.id)) : [];
-  const moves = tidyLayout(mv, fixed, boardLinks(host.v, b), TIDY_DEFAULTS);
+  const links = boardLinks(host.v, b);
+  const labels = links.flatMap(([from, to]) => {
+    const edge = host.v.get(from)?.links.find((l) => l.to === to);
+    if (!edge?.label) return [];
+    const size = host.labelSize?.(edge.label, edge.size ?? 15);
+    return [size ? { from, to, ...size, at: edge.at } : estimateTidyLabel(from, to, edge.label, edge.size, edge.at)];
+  });
+  const moves = tidyLayout(mv, fixed, links, { ...TIDY_DEFAULTS, labels });
+  if (!only) {
+    // ボード全部のときは、島(線でつながった固まり)を読む順のまま詰める(修正23)
+    const after = mv.map((i) => ({ id: i.id, r: { ...i.r, ...(moves.get(i.id) ?? { x: i.r.x, y: i.r.y }) } }));
+    for (const [id, p] of packIslands(after, links, { gap: TIDY_DEFAULTS.gap * 2 })) moves.set(id, p);
+  }
   const pos = mv.map((i) => ({ id: i.id, ...(moves.get(i.id) ?? { x: i.r.x, y: i.r.y }) })).filter((p, k) => p.x !== Math.round(mv[k].r.x) || p.y !== Math.round(mv[k].r.y));
   if (pos.length) host.v.move(b, pos);
   return pos.length;
@@ -326,8 +491,9 @@ async function addItems(host: AiHost, a: Json): Promise<{ out: unknown; changed?
   const board = boardOf(v, a.board_id);
   const items = Array.isArray(a.items) ? (a.items as Json[]) : [];
   const links = Array.isArray(a.links) ? (a.links as Json[]) : [];
-  need(items.length || links.length, "items is empty");
-  need(items.length <= 300, "too many items at once (max 300)");
+  const references = Array.isArray(a.references) ? (a.references as Json[]) : [];
+  need(items.length || links.length || references.length, "items is empty");
+  need(items.length + references.length <= 300, "too many items at once (max 300)");
   const keys = new Map<string, number>();
   items.forEach((it, i) => {
     const k = str(it.key);
@@ -337,21 +503,30 @@ async function addItems(host: AiHost, a: Json): Promise<{ out: unknown; changed?
     }
     need(str(it.title) !== undefined || str(it.image_url) || str(it.image_base64) || str(it.image_asset), `item ${k ?? i} has no title`);
   });
-  // 入れる先(inside)
-  const where: string[] = items.map(() => board);
-  const resolveIn = (i: number, depth = 0): string => {
-    const t = str(items[i].inside);
-    if (!t) return board;
-    need(depth < 20, "inside is circular");
-    if (keys.has(t)) {
-      const j = keys.get(t)!;
-      need(str(items[j].type) === "board", `inside: ${t} is not a board item`);
-      resolveIn(j, depth + 1);
-      return "\u0000" + t;
-    }
-    return boardOf(v, t);
+  // 新しい入れ子は、必ず親から先に作る。
+  const depthOf = (i: number, visiting = new Set<number>()): number => {
+    const parent = str(items[i].inside);
+    if (!parent || !keys.has(parent)) return 0;
+    need(!visiting.has(i) && visiting.size < 20, "inside is circular or too deep");
+    visiting.add(i);
+    return 1 + depthOf(keys.get(parent)!, visiting);
   };
-  items.forEach((_, i) => (where[i] = resolveIn(i)));
+  const placeIn = (it: Json): string => {
+    const t = str(it.inside);
+    if (!t) return board;
+    if (!keys.has(t)) return boardOf(v, t);
+    need(str(items[keys.get(t)!].type) === "board", `inside: ${t} is not a board item`);
+    return "\u0000" + t;
+  };
+  const where = items.map(placeIn);
+  const depths = items.map((_, i) => depthOf(i));
+  const quotes = references.map((it) => {
+    const id = str(it.id) ?? "";
+    const group = placeIn(it);
+    need(id !== ROOT_ID && v.get(id), `reference not found: ${id}`);
+    need(id !== group, "cannot reference a board in itself");
+    return { id, group, x: num(it.x), y: num(it.y) };
+  });
   // 先に画像を取ってくる(取れなければ、何も足さずに失敗を返す)
   const imgs = await Promise.all(
     items.map(async (it) => {
@@ -391,10 +566,17 @@ async function addItems(host: AiHost, a: Json): Promise<{ out: unknown; changed?
   const L = links.map((l) => ({ from: ref(l.from), to: ref(l.to), kind: l.kind, label: str(l.label) }));
   const ids: string[] = [];
   const touched = new Set<string>();
+  const freshByGroup = new Map<string, Set<string>>();
+  const markFresh = (group: string, id: string) => {
+    let fresh = freshByGroup.get(group);
+    if (!fresh) freshByGroup.set(group, (fresh = new Set()));
+    fresh.add(id);
+  };
+  const quoted: string[] = [];
   const layout = str(a.layout) ?? "new";
   v.tx(() => {
     // 作る(中のボードを先に)
-    const order = items.map((_, i) => i).sort((x, y) => Number(where[x].startsWith("\u0000")) - Number(where[y].startsWith("\u0000")));
+    const order = items.map((_, i) => i).sort((x, y) => depths[x] - depths[y]);
     const ext = new Map<string, { x0: number; y0: number; x1: number; y1: number }>();
     let k = 0;
     for (const i of order) {
@@ -417,15 +599,25 @@ async function addItems(host: AiHost, a: Json): Promise<{ out: unknown; changed?
       });
       ids[i] = n.id;
       touched.add(g);
+      if (num(it.x) === undefined || num(it.y) === undefined) markFresh(g, n.id);
       k++;
+    }
+    for (const quote of quotes) {
+      const g = quote.group.startsWith("\u0000") ? ids[keys.get(quote.group.slice(1))!] : quote.group;
+      if (v.itemPos(g, quote.id)) continue;
+      const e = extent(host, g);
+      if (!v.addRef(g, quote.id, Math.round(quote.x ?? e.x1 + 60), Math.round(quote.y ?? e.y0))) continue;
+      quoted.push(quote.id);
+      touched.add(g);
+      if (quote.x === undefined || quote.y === undefined) markFresh(g, quote.id);
     }
     const id = (r: string) => (r.startsWith("\u0001") ? ids[Number(r.slice(1))] : r);
     for (const l of L) putLink(v, id(l.from), id(l.to), l.kind, l.label);
     // 置き場所の無い物は、つながっている物の近くへ(そのあと整理)
     if (layout !== "none")
       for (const g of touched) {
-        const fresh = new Set(items.map((it, i) => (num(it.x) === undefined || num(it.y) === undefined) && v.itemPos(g, ids[i]) ? ids[i] : "").filter(Boolean));
-        if (!fresh.size) continue;
+        const fresh = freshByGroup.get(g) ?? new Set<string>();
+        if (!fresh.size && layout !== "all") continue;
         const nb = new Map<string, string[]>();
         for (const [x, y] of boardLinks(v, g)) (nb.get(x) ?? nb.set(x, []).get(x)!).push(y), (nb.get(y) ?? nb.set(y, []).get(y)!).push(x);
         const placed = new Set([...v.itemsOf(g).map((m) => m.id)].filter((x) => !fresh.has(x)));
@@ -454,5 +646,8 @@ async function addItems(host: AiHost, a: Json): Promise<{ out: unknown; changed?
       }
   });
   const made = items.map((it, i) => ({ ...(str(it.key) ? { key: str(it.key) } : {}), id: ids[i], ...(imgs[i] ? { file: imgs[i]!.rel } : {}) }));
-  return { out: { added: made, lines: L.length }, changed: `${items.length} 個を足しました${imgs.some(Boolean) ? "(画像あり)" : ""}` };
+  return { out: { added: made, lines: L.length, ...(references.length ? { quoted } : {}) },
+    changed: items.length || quoted.length || L.length
+      ? `${items.length} 個追加・${quoted.length} 個引用・${L.length} 本接続`
+      : undefined };
 }
