@@ -91,3 +91,35 @@ describe("スマホの入口(HTTP)", () => {
     }
   });
 });
+
+import { addTask, collectTasks, parseTask, setTaskDone } from "../src/core/tasks";
+
+describe("タスク(修正25 の 3 段目)", () => {
+  it("全部のボードのチェックリストを集め、期限・時刻を読む。済みにでき、まだの物が先", () => {
+    const g = v.create({ type: "group", title: "2026-12-04", group: ROOT_ID, x: 0, y: 0 }).id;
+    const n = v.create({ type: "note", kind: "check", title: "今日のチェックリスト", group: g, x: 0, y: 0 }).id;
+    v.setBody(n, "- [ ] 牛乳 📅2026-12-04 18:00\n- [x] 本\n- [ ] 散歩 ⏰9:30\n");
+    const ts = collectTasks(v);
+    expect(ts.map((t) => t.text)).toEqual(["牛乳", "散歩", "本"]);
+    expect(ts[0]).toMatchObject({ due: "2026-12-04", time: "18:00", done: false, boards: [g], noteTitle: "今日のチェックリスト" });
+    expect(ts[1].time).toBe("09:30");
+    expect(setTaskDone(v, ts[0].id, true)).toBe(true);
+    expect(v.get(n)!.body).toContain("- [x] 牛乳 📅2026-12-04 18:00");
+    expect(setTaskDone(v, "nope:1", true)).toBe(false);
+    expect(parseTask("本を返す 📅2026-12-10")).toEqual({ text: "本を返す", due: "2026-12-10" });
+  });
+  it("足すのはホームの「タスク」。AI の道具と、スマホへの一覧・スマホで済み", async () => {
+    const t = addTask(v, "牛乳を買う", "2026-12-05", "10:00");
+    expect(v.get(t.note)!.title).toBe("タスク");
+    expect(v.itemPos(ROOT_ID, t.note)).toBeTruthy();
+    const r = await call("task_add", { text: "本を返す" });
+    expect(r.json.checklist).toBe(t.note);
+    const list = (await call("tasks_read", {})).json.tasks;
+    expect(list.map((x: { text: string }) => x.text)).toEqual(["牛乳を買う", "本を返す"]);
+    const up = (await call("_phone_updates", {})).json.tasks;
+    expect(up[0]).toMatchObject({ text: "牛乳を買う", due: "2026-12-05", time: "10:00", list: "タスク" });
+    expect((await call("_phone_task_done", { id: up[0].id })).json.ok).toBe(true);
+    expect((await call("_phone_updates", {})).json.tasks.map((x: { text: string }) => x.text)).toEqual(["本を返す"]);
+    expect((await call("task_add", { text: "x", due: "12/5" })).isError).toBe(true);
+  });
+});

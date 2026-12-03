@@ -257,6 +257,8 @@ class MainActivity : Activity() {
                 js("window.onHttp&&window.onHttp($id,$code," + JSONObject.quote(text) + ")")
             }.start()
         }
+        // 時刻つきのタスクの通知を予約し直す(修正25)。json = [{ id, text, at(ミリ秒) }]
+        @JavascriptInterface fun taskAlarms(json: String) { TaskNotify.schedule(this@MainActivity, json) }
         // 受信箱の写真を base64 で(送るときに使う)
         @JavascriptInterface fun readB64(name: String): String = if (safe(name)) File(inbox, name).takeIf { it.isFile }?.let { Base64.encodeToString(it.readBytes(), Base64.NO_WRAP) } ?: "" else ""
         @JavascriptInterface fun pref(key: String): String = getSharedPreferences("yn", MODE_PRIVATE).getString(key, "") ?: ""

@@ -5,6 +5,7 @@
 import { estimateTidyLabel, tidyLayout, TIDY_DEFAULTS, type TidyItem } from "./tidy";
 import { packIslands } from "./pack";
 import { newVersion } from "./versions";
+import { addTask, collectTasks, setTaskDone } from "./tasks";
 import { addInboxMessage, inboxBoard, inboxEntries, inboxReplies, markInboxDone } from "./inbox";
 import { LINK_KINDS, ROOT_ID, type LinkKind, type TDNode } from "./types";
 import type { Vault } from "./vault";
@@ -39,6 +40,7 @@ export const AI_INSTRUCTIONS = `BURESUTO is the user's note app: an infinite-can
 - Keep each decision in one node: when it changes, update_items that node (link a correction note to it); do not chain new "correction" copies.
 - Day boards (記録 › year › month › date) have a center (the date) with five branches: 予定 / 記録 / 相談 / 調べもの / 決定. Put live notes short under 記録 in time order; put the content of consultations and research on the topic's own board and leave only a summary plus a line here.
 - On a big board, read_board with brief: true first, then read_item only what you need.
+- Tasks are checklist lines on any board; read them with tasks_read, add with task_add (due/time when known), finish with task_done. A task from the inbox goes through task_add.
 - "受信箱やって" = sort the inbox: inbox_read, do what each entry asks (tasks, consultations, 修正N, notes on the right board), then inbox_done with where it went and a short reply (the reply is shown on the user's phone).`;
 
 type Json = Record<string, unknown>;
@@ -220,6 +222,22 @@ export const AI_TOOLS: { name: string; description: string; inputSchema: Json; r
       properties: { done: { type: "array", items: { type: "object", properties: { id: S("entry id (node id from inbox_read)"), dest: S("where it went"), reply: S("short reply to the user (optional)") }, required: ["id", "dest"] } } },
       required: ["done"],
     },
+  },
+  {
+    name: "tasks_read",
+    description: "Read the user's tasks: every checklist line on every board (\"- [ ] text 📅2026-12-05 10:00\"), with id, text, due date, time, done, and the checklist and boards it is on. Open tasks first, by due date.",
+    inputSchema: { type: "object", properties: { include_done: { type: "boolean", description: "also list done tasks (default false)" } } },
+    readOnly: true,
+  },
+  {
+    name: "task_add",
+    description: "Add a task to the user's home checklist \"タスク\". It shows in the task list on the PC and on the phone; with a time, the phone notifies at that time.",
+    inputSchema: { type: "object", properties: { text: S("what to do (short)"), due: S("YYYY-MM-DD (optional)"), time: S("HH:MM (optional; needs due)") }, required: ["text"] },
+  },
+  {
+    name: "task_done",
+    description: "Mark tasks done (or not done with done: false), by id from tasks_read.",
+    inputSchema: { type: "object", properties: { ids: { type: "array", items: S("task id") }, done: { type: "boolean", description: "default true" } }, required: ["ids"] },
   },
   {
     name: "tidy",
@@ -476,7 +494,36 @@ async function run(host: AiHost, name: string, a: Json): Promise<{ out: unknown;
       return { out: { ok: true, id }, changed: node ? "スマホから届きました" : undefined };
     }
     case "_phone_updates": {
-      return { out: { replies: inboxReplies(v, str(a.since) ?? "") } };
+      // 返事と、まだのタスク(スマホはこの一覧で置き換える)
+      const tasks = collectTasks(v).filter((t) => !t.done).map((t) => ({ id: t.id, text: t.text, ...(t.due ? { due: t.due } : {}), ...(t.time ? { time: t.time } : {}), list: t.noteTitle }));
+      return { out: { replies: inboxReplies(v, str(a.since) ?? ""), tasks } };
+    }
+    case "_phone_task_done": {
+      const ok = setTaskDone(v, str(a.id) ?? "", a.done !== false);
+      return { out: { ok }, changed: ok ? "スマホでタスクを済みにしました" : undefined };
+    }
+    case "tasks_read": {
+      const all = a.include_done === true;
+      return { out: { tasks: collectTasks(v).filter((t) => all || !t.done).map((t) => ({
+        id: t.id, text: t.text, ...(t.due ? { due: t.due } : {}), ...(t.time ? { time: t.time } : {}), done: t.done,
+        checklist: { id: t.note, title: t.noteTitle }, boards: t.boards.map((b) => ({ id: b, title: b === ROOT_ID ? "ホーム" : v.get(b)?.title ?? "" })),
+      })) } };
+    }
+    case "task_add": {
+      const text = str(a.text)?.trim() ?? "";
+      need(text, "text is empty");
+      const due = str(a.due)?.trim(), time = str(a.time)?.trim();
+      need(!due || /^\d{4}-\d{2}-\d{2}$/.test(due), "due must be YYYY-MM-DD");
+      need(!time || /^\d{1,2}:\d{2}$/.test(time), "time must be HH:MM");
+      const t = addTask(v, text, due, time);
+      return { out: { id: t.id, checklist: t.note }, changed: "タスクを足しました" };
+    }
+    case "task_done": {
+      const ids = Array.isArray(a.ids) ? a.ids.map(String) : [];
+      need(ids.length, "ids is empty");
+      let n = 0;
+      v.tx(() => { for (const id of ids) if (setTaskDone(v, id, a.done !== false)) n++; });
+      return { out: { changed: n, ...(n < ids.length ? { not_found: ids.length - n } : {}) }, changed: n ? `${n} 個のタスクを直しました` : undefined };
     }
     case "tidy": {
       const b = boardOf(v, a.board_id);
