@@ -1,7 +1,13 @@
 // 更新管理(tools/updater/updater.mjs。2026-12-03 修正22)。GitHub・ファイル・プロセスは、すべて作り物に差し替えて、判断と入れ替えの流れを試す
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 // @ts-ignore 型の無い .mjs
 import { decideRelease, decideRestart, DEFAULTS, isNewer, parseVersion, update, check } from "../tools/updater/updater.mjs";
+
+// Linux の仮想ファイルシステムは、テストを実行する OS にかかわらず / 区切り。
+vi.mock("node:path", async (importOriginal) => {
+  const path = await importOriginal<typeof import("node:path")>();
+  return { ...path, join: path.posix.join };
+});
 
 const cfg = { ...DEFAULTS, root: "/r", userData: "/u", backupRoot: "/b", verifySeconds: 20, maxWaitMinutes: 5, runTests: true };
 const SHA = "a".repeat(40);
