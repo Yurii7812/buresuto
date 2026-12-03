@@ -253,7 +253,7 @@ body.capturing .q-src { display: none; }
 .draft {
   position: absolute; font-size: 15px; line-height: 1.5; padding: 2px 4px; margin: 0; resize: none; overflow: hidden;
   border: 1px dashed var(--line); border-radius: 4px; background: transparent; outline: none; min-width: 3em;
-  field-sizing: content; white-space: pre-wrap; max-width: 480px; word-break: auto-phrase; overflow-wrap: anywhere; user-select: text; text-align: center;
+  field-sizing: content; width: max-content; max-width: 480px; white-space: pre-wrap; word-break: auto-phrase; overflow-wrap: anywhere; user-select: text; text-align: center;
 }
 .draftline { stroke: var(--edge); stroke-width: 1.5; pointer-events: none; }
 .draft.for-group { font-weight: 600; background: var(--group); padding: 10px 14px; min-width: 120px; }

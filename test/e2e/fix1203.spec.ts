@@ -221,6 +221,34 @@ test("修正23: 長い文は 480px で折り返して左寄せ。短い文は 1 
   expect(titles).toEqual(expect.arrayContaining(["案1", "案2"]));
 });
 
+test("文字ノードをクリックして編集しても横幅が保たれる", async () => {
+  const title = "長い文章でもクリックしたときに一文字ずつ縦に並ばないようにする。".repeat(4);
+  const id = await page.evaluate((title) => {
+    const { canvas, vault } = (window as any).__app;
+    const node = vault.create({ type: "text", title, group: canvas.group, x: 250, y: 340 });
+    canvas.setView({ x: 0, y: 0, z: 1 });
+    canvas.renderNow();
+    return node.id;
+  }, title);
+  const node = page.locator(`.node[data-id="${id}"]`);
+  const display = (await node.boundingBox())!;
+  await node.click();
+  const draft = page.locator("textarea.draft");
+  await expect(draft).toHaveValue(title);
+  const editor = (await draft.boundingBox())!;
+  expect(editor.width).toBeGreaterThanOrEqual(display.width - 2);
+  expect(editor.width).toBeLessThanOrEqual(482);
+  expect(editor.height).toBeLessThan(display.height * 1.5);
+  const short = "短い日本語の文章";
+  await draft.fill(short);
+  const compact = (await draft.boundingBox())!;
+  expect(compact.width).toBeLessThan(editor.width);
+  expect(compact.width).toBeGreaterThanOrEqual(100);
+  expect(compact.height).toBeLessThan(45);
+  await draft.press("Escape");
+  await expect(node).toHaveText(short);
+});
+
 test("修正25: タスクの画面。全部のボードのチェックリストを期限で分けて出し、済みにでき、足せる", async () => {
   await page.evaluate(() => {
     const { canvas, vault } = (window as any).__app;
