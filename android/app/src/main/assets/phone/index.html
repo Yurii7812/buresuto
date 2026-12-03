@@ -137,6 +137,14 @@ main{flex:1;min-height:0;display:flex;flex-direction:column;position:relative}
 .entry .st{display:block;text-align:right;padding:2px 0 0;font-size:11px}
 .entry.sel,.entry.hold{background:none}.entry.sel .bb,.entry.hold .bb{background:var(--acc-bg);outline:2px solid var(--acc)}
 #memo-list .none,#diary-list .none{align-self:center}
+/* チャット(2026-12-04 修正25): 書く場所は 1 つ。PC の受信箱へ直接送る。返事は吹き出しの下 */
+#chat-list{display:flex;flex-direction:column;gap:6px;padding:10px 12px 12px}
+#chat-list .none{align-self:center}
+.entry .bb img{display:block;max-width:100%;max-height:240px;border-radius:12px;margin:2px 0 4px}
+.reply{align-self:flex-start;max-width:80%;background:var(--acc-bg);border-radius:18px 18px 18px 4px;padding:6px 12px;font-size:14px;line-height:1.5;white-space:pre-wrap;word-break:break-word}
+.reply b{font-weight:600}
+#chat-old{padding:6px 10px 0}
+.chatstate{font-size:12px;color:var(--sub);padding:4px 14px 0}
 /* ノートの検索（上） */
 .nsearch{flex:none;padding:8px 10px 0}.nsearch input{width:100%;box-sizing:border-box;height:42px;border:1px solid var(--line);border-radius:12px;padding:0 14px;font-size:16px;background:var(--bg);color:var(--fg)}.nsearch input:focus{outline:none;border-color:var(--acc)}
 /* 選んで消す */
@@ -162,9 +170,16 @@ main{flex:1;min-height:0;display:flex;flex-direction:column;position:relative}
 </style>
 </head>
 <body>
-<div class="top"><h1 id="ttl">雑記</h1><button class="ib" id="b-stamp" aria-label="行ごとの時刻を表示・非表示">⏱️</button><button class="ib" id="b-alarm" aria-label="定期の通知（アラーム）">⏰</button><button class="ib" id="b-clear" aria-label="PC に取り込み済みのものを、全部、スマホから消す" title="PC に取り込み済みのものを、全部消す">🗑️</button></div>
+<div class="top"><h1 id="ttl">チャット</h1><button class="ib" id="b-stamp" aria-label="行ごとの時刻を表示・非表示">⏱️</button><button class="ib" id="b-alarm" aria-label="定期の通知（アラーム）">⏰</button><button class="ib" id="b-clear" aria-label="PC に取り込み済みのものを、全部、スマホから消す" title="PC に取り込み済みのものを、全部消す">🗑️</button></div>
 <main>
-  <section class="pane on" id="p-memo">
+  <section class="pane on" id="p-chat">
+    <div class="chips" id="chat-old"><button class="chip" id="chat-url">🔗 受け口</button><span style="font-size:12px;color:var(--sub);align-self:center">前の記録:</span><button class="chip" data-old="memo">📒 雑記</button><button class="chip" data-old="diary">📔 日記</button><button class="chip" data-old="notes">📝 ノート</button><button class="chip" data-old="task">✅ タスク</button><button class="chip" data-old="files">🖼️ 写真</button></div>
+    <div class="chatstate" id="chat-state"></div>
+    <div class="list" id="chat-list"></div>
+    <div class="compose"><button class="ib" id="chat-photo" aria-label="写真を送る">📷</button><textarea id="chat-in" rows="1" placeholder="なんでも書く(相談・修正・思いつき・やること)"></textarea><button class="send" id="chat-send" aria-label="送る">⬆️</button></div>
+    <input type="file" id="chat-file" accept="image/*" hidden>
+  </section>
+  <section class="pane" id="p-memo">
     <div class="datebar"><button class="ib" data-day="-1" data-for="memo" aria-label="前の日">◀</button><label class="datebtn"><b id="memo-date"></b><input type="date" id="memo-pick" aria-label="日付を選ぶ"></label><button class="chip" data-today="memo" id="memo-today" hidden>今日へ</button><button class="ib" data-day="1" data-for="memo" aria-label="次の日">▶</button></div>
     <div id="memo-hint"></div>
     <div class="list" id="memo-list"></div>
@@ -250,7 +265,7 @@ main{flex:1;min-height:0;display:flex;flex-direction:column;position:relative}
   </section>
 </main>
 <div class="selbar" id="selbar" hidden><button class="chip" id="sel-all">全部</button><span id="sel-n"></span><span class="grow"></span><button class="chip danger" id="sel-del">🗑️ ごみ箱へ</button><button class="chip" id="sel-x">やめる</button></div>
-<nav class="tabs"><button data-t="memo" class="on"><span>📒</span>雑記</button><button data-t="diary"><span>📔</span>日記</button><button data-t="notes"><span>📝</span>ノート</button><button data-t="paper"><span>📷</span>紙</button><button data-t="task"><span>✅</span>タスク</button><button data-t="files"><span>🖼️</span>写真</button></nav>
+<nav class="tabs"><button data-t="chat" class="on"><span>💬</span>チャット</button><button data-t="paper"><span>📷</span>紙</button></nav>
 <div class="sheet" id="sheet" hidden><div class="bar"><input id="sheet-q" placeholder="🔎 リンクするノートを探す（ID・題）" autocomplete="off"><button class="ib" id="sheet-x" aria-label="やめる">✖️</button></div><div class="help">押すと、<b>->ID</b> が入ります</div><div class="res" id="sheet-res"></div></div>
 <div class="sheet act" id="act" hidden><div class="ah" id="act-h"></div><div id="act-b"></div><button class="ai" id="act-x">やめる</button></div>
 <div class="sheet" id="trashsheet" hidden><div class="bar"><b style="flex:1;font-size:16px;line-height:44px">🗑️ ごみ箱（スマホ）</b><button class="chip" id="trash-empty">空にする</button><button class="ib" id="trash-x" aria-label="閉じる">✖️</button></div><div class="help">消した写真・録音です。「戻す」で元に戻せます。</div><div class="res" id="trash-res"></div></div>
@@ -401,13 +416,13 @@ $('#fmt-x').onclick = () => { $('#fmtsheet').hidden = true; };
 
 // ---- タブ
 const days = { memo: today(), diary: today(), task: today() };
-let tab = 'memo', kind = Native.pref('kind') || '日記', editing = null;
-const TITLES = { memo: '雑記', diary: '日記', notes: 'ノート', paper: '紙', edit: 'ノート', name: '紙に名前を付ける', split: '見開きを分ける', rec: '録音', files: '写真・ファイル', task: 'タスク' };
+let tab = 'chat', kind = Native.pref('kind') || '日記', editing = null;
+const TITLES = { chat: 'チャット', memo: '雑記（前の記録）', diary: '日記', notes: 'ノート', paper: '紙', edit: 'ノート', name: '紙に名前を付ける', split: '見開きを分ける', rec: '録音', files: '写真・ファイル', task: 'タスク' };
 const FULL = new Set(['edit', 'name', 'split']);   // 下のタブを隠す画面
 function show(t) {
   if (tab !== t && Object.hasOwn(days, t)) days[t] = today();
   tab = t; $$('.pane').forEach(p => { if (p.parentElement.tagName === 'MAIN') p.classList.toggle('on', p.id === 'p-' + t); });
-  const tb = t === 'edit' ? 'notes' : t === 'name' || t === 'split' ? 'paper' : t;
+  const tb = t === 'edit' || t === 'name' || t === 'split' || t === 'paper' ? 'paper' : 'chat';   // 前の記録の画面は、チャットのタブの中
   $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === tb));
   $('.tabs').style.display = FULL.has(t) ? 'none' : ''; $('#ttl').textContent = TITLES[t];
   $('#b-stamp').style.visibility = t === 'memo' || t === 'diary' ? '' : 'hidden';
@@ -435,7 +450,8 @@ const hintFor = (names, cls) => {
   return done.length ? `<div class="hint">✔ PC に取り込み済み ${done.length} 件<button data-clear="${cls}">🗑️ スマホから消す</button></div>` : '';
 };
 function draw() {
-  if (tab === 'memo') drawMemo();
+  if (tab === 'chat') drawChat();
+  else if (tab === 'memo') drawMemo();
   else if (tab === 'diary') drawDiary();
   else if (tab === 'notes') drawNotes();
   else if (tab === 'paper') drawPaper();
@@ -544,6 +560,69 @@ $('#task-list').addEventListener('pointerdown', e => {
   }, 600);
 });
 for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) $('#task-list').addEventListener(ev, () => clearTimeout(taskHold));
+
+// ==== チャット(2026-12-04 修正25) ====
+// 書いたものは受信箱に chat-*.json(USB の予備にもなる)。電波があれば、PC の「スマホの受け口」へ直接送る(送れなかった分はためて、あとで送る)。
+// 分けるのは PC の AI。AI が振り分けたら、返事(→ 行き先: ひとこと)が吹き出しの下に出る
+const chatUrl = () => Native.pref('phoneUrl').replace(/[/]+$/, '');
+const chatSent = () => new Set(jget('chatSent', []));
+const chatReplies = () => jget('chatReplies', {});
+const chatMsgs = () => items.filter(i => i.d.type === 'chat').sort((a, b) => (a.d.at || '').localeCompare(b.d.at || '') || a.name.localeCompare(b.name));
+const isChatSent = it => chatSent().has(it.d.id) || imported.has(it.name);
+let httpSeq = 0, chatBusy = false, chatErr = '';
+const httpWait = new Map();
+window.onHttp = (id, code, text) => { const f = httpWait.get(id); httpWait.delete(id); if (f) f({ code, text }); };
+const http = (method, url, body) => new Promise(ok => { if (typeof Native.http !== 'function') return ok({ code: 0, text: '' }); const id = ++httpSeq; httpWait.set(id, ok); Native.http(id, method, url, body || ''); });
+async function chatFlush() {
+  const url = chatUrl(); if (!url || chatBusy) return;
+  chatBusy = true; chatErr = '';
+  try {
+    for (const it of chatMsgs().filter(i => !isChatSent(i))) {
+      const d = it.d, body = { id: d.id, at: d.at, text: d.text || '' };
+      if (d.photo) { body.photo = Native.readB64 ? Native.readB64(d.photo) : ''; body.photo_name = d.photo; }
+      const r = await http('POST', url + '/send', JSON.stringify(body));
+      if (r.code !== 200) { chatErr = r.code ? `PC が受け取れませんでした(${r.code})` : 'つながっていません。あとで送ります'; break; }
+      const s = chatSent(); s.add(d.id); Native.setPref('chatSent', JSON.stringify([...s]));
+    }
+    const r = await http('GET', url + '/updates?since=' + encodeURIComponent(Native.pref('chatSince')), '');
+    if (r.code === 200) {
+      const got = (JSON.parse(r.text || '{}').replies || []), rep = chatReplies(); let since = Native.pref('chatSince');
+      for (const x of got) { rep[x.id] = { dest: x.dest, reply: x.reply }; if (x.at > since) since = x.at; }
+      Native.setPref('chatReplies', JSON.stringify(rep)); Native.setPref('chatSince', since);
+    }
+  } catch (e) { chatErr = String(e && e.message || e); }
+  chatBusy = false; if (tab === 'chat') drawChat();
+}
+function drawChat() {
+  const arr = chatMsgs(), rep = chatReplies(), unsent = arr.filter(i => !isChatSent(i)).length;
+  $('#chat-state').textContent = !chatUrl() ? '🔗 受け口がまだです。PC の BURESUTO の「AI につなぐ」にある「スマホの受け口」を、上の 🔗 に貼ってください' : chatErr ? chatErr : unsent ? `未送信 ${unsent} 件` : '';
+  const box = $('#chat-list');
+  box.innerHTML = arr.length ? arr.map(it => {
+    const d = it.d, r = rep[d.id], img = d.photo ? Native.url(d.photo) : '';
+    return `<div class="entry" data-n="${esc(it.name)}">${showStamp ? `<time>${esc(showAt(d.at))}</time>` : ''}<div class="bb">${img ? `<img src="${esc(img)}" alt="">` : ''}${d.text ? `<div class="t">${esc(d.text)}</div>` : ''}<span class="st ${isChatSent(it) ? 'sent' : ''}">${isChatSent(it) ? '✔ PC' : '未送信'}</span></div></div>` + (r ? `<div class="reply"><b>→ ${esc(r.dest)}</b>${r.reply ? '　' + esc(r.reply) : ''}</div>` : '');
+  }).join('') : '<div class="none">なんでも書いて送ってください。相談・修正・思いつき・やることも、全部ここ。<br>分けるのは PC の AI です。</div>';
+  box.scrollTop = box.scrollHeight;
+}
+function sendChat(text, photo) {
+  const id = 'c' + rid();
+  save('chat-' + id + '.json', { type: 'chat', id, at: nowAt(), text, ...(photo ? { photo } : {}) });
+  load(); drawChat(); chatFlush();
+}
+$('#chat-send').onclick = () => { const el = $('#chat-in'), t = el.value.replace(/\s+$/, ''); if (!t.trim()) return; el.value = ''; el.style.height = ''; sendChat(t); el.focus(); };
+$('#chat-in').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !coarse) { e.preventDefault(); $('#chat-send').onclick(); } });
+$('#chat-photo').onclick = () => $('#chat-file').click();
+$('#chat-file').addEventListener('change', async e => {
+  const f = e.target.files && e.target.files[0]; e.target.value = ''; if (!f) return;
+  const b64 = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(String(fr.result).split(',')[1]); fr.readAsDataURL(f); });
+  const name = 'chatimg-' + rid() + (/png$/i.test(f.type) ? '.png' : '.jpg');
+  if (!Native.writeB64(name, b64)) return toast('写真を置けませんでした');
+  const el = $('#chat-in'), t = el.value.trim(); el.value = '';
+  sendChat(t, name);
+});
+$$('#chat-old [data-old]').forEach(b => b.onclick = () => show(b.dataset.old));
+$('#chat-url').onclick = () => { const v = (prompt('PC の「スマホの受け口」の URL を貼ってください', chatUrl()) || '').trim(); if (v && !/^https:[/][/]/.test(v)) return toast('https:// で始まる URL を貼ってください'); if (v) { Native.setPref('phoneUrl', v); chatErr = ''; chatFlush(); drawChat(); } };
+setInterval(() => { if (!document.hidden) chatFlush(); }, 60000);
+window.addEventListener('online', () => chatFlush());
 
 // ==== 雑記・日記（チャット）====
 // 吹き出しを長押し → メンション（同じ日は ->(n)、別の日は ->日付(n)）・消す
@@ -1158,6 +1237,7 @@ window.onBack = () => {
   if (tab === 'split') { $('#sp-back').click(); return true; }
   if (selMode) { setSel(false); return true; }
   if (tab === 'notes' && nMode) { nMode = null; drawNMode(); return true; }
+  if (['memo', 'diary', 'notes', 'task', 'files', 'rec'].includes(tab)) { show('chat'); return true; }   // 前の記録からはチャットへ戻る
   return false;
 };
 window.reload = () => { load(); draw(); };   // PC につないだあと、Native から呼ぶ
@@ -1166,12 +1246,12 @@ let lastActive = Date.now();
 window.resumeToday = () => {
   const away = Date.now() - lastActive > 10 * 60 * 1000; lastActive = Date.now(); load();
   if (away) for (const k of Object.keys(days)) days[k] = today();
-  draw();
+  draw(); chatFlush();
 };
-window.openPrompt = () => { lastActive = Date.now(); for (const id of ['#alarmsheet', '#fmtsheet', '#sheet', '#act', '#trashsheet', '#viewer']) $(id).hidden = true; load(); days.memo = today(); if (tab === 'edit') { clearTimeout(saveTimer); saveNote(); load(); } show('memo'); setTimeout(() => $('#memo-in').focus(), 150); };
+window.openPrompt = () => { lastActive = Date.now(); for (const id of ['#alarmsheet', '#fmtsheet', '#sheet', '#act', '#trashsheet', '#viewer']) $(id).hidden = true; load(); days.memo = today(); if (tab === 'edit') { clearTimeout(saveTimer); saveNote(); load(); } show('chat'); setTimeout(() => $('#chat-in').focus(), 150); };
 ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, () => { lastActive = Date.now(); }, true));
 document.addEventListener('visibilitychange', () => { if (!document.hidden && tab !== 'edit' && tab !== 'name' && tab !== 'split') { load(); draw(); } });
-load(); show(recState().on ? 'rec' : 'memo');
+load(); show(recState().on ? 'rec' : 'chat'); chatFlush();
 })();
 </script>
 </body>

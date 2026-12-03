@@ -240,6 +240,25 @@ class MainActivity : Activity() {
         @JavascriptInterface fun askExact() = runOnUiThread {
             if (Build.VERSION.SDK_INT >= 31) startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))
         }
+        // PC の受信箱へ送る・返事を聞く(2026-12-04 修正25)。https だけ。結果は window.onHttp(番号, 状態, 本文) で返す(0 = つながらない)
+        @JavascriptInterface fun http(id: Int, method: String, url: String, body: String) {
+            if (!url.startsWith("https://") && !url.startsWith("http://127.0.0.1")) { js("window.onHttp&&window.onHttp($id,0,'')"); return }
+            Thread {
+                var code = 0; var text = ""
+                try {
+                    val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                    c.requestMethod = if (method == "POST") "POST" else "GET"
+                    c.connectTimeout = 15000; c.readTimeout = 30000
+                    c.setRequestProperty("ngrok-skip-browser-warning", "1")
+                    if (method == "POST") { c.doOutput = true; c.setRequestProperty("content-type", "application/json"); c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) } }
+                    code = c.responseCode
+                    text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+                } catch (e: Exception) { code = 0 }
+                js("window.onHttp&&window.onHttp($id,$code," + JSONObject.quote(text) + ")")
+            }.start()
+        }
+        // 受信箱の写真を base64 で(送るときに使う)
+        @JavascriptInterface fun readB64(name: String): String = if (safe(name)) File(inbox, name).takeIf { it.isFile }?.let { Base64.encodeToString(it.readBytes(), Base64.NO_WRAP) } ?: "" else ""
         @JavascriptInterface fun pref(key: String): String = getSharedPreferences("yn", MODE_PRIVATE).getString(key, "") ?: ""
         @JavascriptInterface fun setPref(key: String, value: String) { getSharedPreferences("yn", MODE_PRIVATE).edit().putString(key, value).apply() }
         private fun put(name: String, bytes: ByteArray): Boolean {
