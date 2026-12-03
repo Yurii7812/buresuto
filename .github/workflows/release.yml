@@ -1,15 +1,47 @@
-# 配布ファイルを作って GitHub Releases に置く(2026-11-28)。
-# 「v0.2.0」のようなタグを push すると、Linux(AppImage・deb)・Windows(.exe)・Mac(.dmg)を作る。
-# 配ったアプリは、ここに置いた新しい版を見て自動で入れ替える(Mac は署名が無いので手で入れ替える)
+# main の検査後に、package.json の新しい版を自動公開する。
+# タグからの公開と、手動のビルドもできる。
 name: release
 on:
   push:
     tags: ["v*"]
+  workflow_call: {}
   workflow_dispatch: {}
 permissions:
-  contents: write
+  contents: read
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      build: ${{ steps.version.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          version="$(node -p 'require("./package.json").version')"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$version"
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            [[ "$GITHUB_REF_NAME" == "$tag" ]]
+          else
+            latest="$(gh release list --limit 1 --exclude-drafts --exclude-pre-releases --json tagName --jq '.[0].tagName // ""')"
+            newest="$(printf '%s\n' "$latest" "$tag" | sort -V | tail -n 1)"
+            if [[ "$tag" != "$newest" || "$tag" == "$latest" ]]; then exit 0; fi
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "build=true" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -17,6 +49,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -25,18 +59,41 @@ jobs:
       - run: npx tsc --noEmit
       - run: npx vitest run
       - run: node build.mjs
-      - name: 作って Releases に置く
-        run: npx electron-builder --publish ${{ startsWith(github.ref, 'refs/tags/') && 'always' || 'never' }}
+      - run: npx electron-builder --publish never
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
       - uses: actions/upload-artifact@v4
-        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         with:
           name: buresuto-${{ matrix.os }}
+          if-no-files-found: error
           path: |
             release/*.AppImage
             release/*.deb
             release/*.exe
             release/*.dmg
-          if-no-files-found: ignore
+            release/*.blockmap
+            release/latest*.yml
+
+  publish:
+    needs: [plan, build]
+    if: needs.plan.outputs.tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: buresuto-release
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: buresuto-*
+          path: packages
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          latest="$(gh release list --limit 1 --exclude-drafts --exclude-pre-releases --json tagName --jq '.[0].tagName // ""')"
+          newest="$(printf '%s\n' "$latest" "$TAG" | sort -V | tail -n 1)"
+          if [[ "$TAG" != "$newest" || "$TAG" == "$latest" ]]; then exit 0; fi
+          mapfile -d '' files < <(find packages -type f -print0)
+          (( ${#files[@]} ))
+          gh release create "$TAG" "${files[@]}" --target "$GITHUB_SHA" --generate-notes

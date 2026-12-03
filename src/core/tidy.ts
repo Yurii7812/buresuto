@@ -671,7 +671,14 @@ function treeLayout(movable: Box[], fixed: Box[], links: [string, string][], o: 
         return t;
       };
       walk(root);
-      const desc = (n: string): string[] => [n, ...ch.get(n)!.flatMap(desc)];
+      const branches = new Map<string, string[]>();
+      const desc = (n: string): string[] => {
+        const cached = branches.get(n);
+        if (cached) return cached;
+        const ids = [n, ...ch.get(n)!.flatMap(desc)];
+        branches.set(n, ids);
+        return ids;
+      };
       const push = (v: string, amt: number) => {
         const pp = P.get(par.get(v)!)!, q = P.get(v)!;
         const L = Math.hypot(q.x - pp.x, q.y - pp.y) || 1, ux = (q.x - pp.x) / L, uy = (q.y - pp.y) / L;
@@ -740,10 +747,6 @@ function treeLayout(movable: Box[], fixed: Box[], links: [string, string][], o: 
       };
       let bx: Map<string, Box> | null = null; // ok() の中だけ: 箱は 1 回だけ作る
       const bb = (v: string) => bx?.get(v) ?? box(v);
-      const ends = (a: string, b: string): [P2, P2] => {
-        const A = bb(a), Bb = bb(b);
-        return [clip(A, Bb), clip(Bb, A)];
-      };
       const allE: [string, string][] = c.flatMap((a) => [...und.get(a)!].filter((b) => a < b).map((b) => [a, b] as [string, string]));
       // inner = 枝の中どうしも見る(回すと文字の箱は回らないので、枝の中の隙間も変わる)
       const ok = (S: Set<string>, top: string, inner = false): boolean => {
@@ -786,18 +789,30 @@ function treeLayout(movable: Box[], fixed: Box[], links: [string, string][], o: 
         }
         const mv = allE.filter(([a, b]) => S.has(a) || S.has(b));
         const st = inner ? allE : allE.filter(([a, b]) => !(S.has(a) && S.has(b)));
-        for (const [a, b] of mv) {
-          const [p, q] = ends(a, b);
-          for (const [x, y] of st) {
+        // 配置を一度検査する間は、各線の端点は同じ。交差の組み合わせごとの再計算を避ける。
+        const segments = new Map<[string, string], [P2, P2]>();
+        const ends = (edge: [string, string]): [P2, P2] => {
+          const cached = segments.get(edge);
+          if (cached) return cached;
+          const A = bb(edge[0]), B = bb(edge[1]);
+          const segment: [P2, P2] = [clip(A, B), clip(B, A)];
+          segments.set(edge, segment);
+          return segment;
+        };
+        for (const edge of mv) {
+          const [a, b] = edge, [p, q] = ends(edge);
+          for (const other of st) {
+            const [x, y] = other;
             if (x === a || x === b || y === a || y === b) continue;
-            const [r, s] = ends(x, y);
+            const [r, s] = ends(other);
             if (segInter(p, q, r, s)) return false;
           }
           for (const u of c) if (u !== a && u !== b && segBox(p, q, bb(u), 4)) return false;
         }
-        for (const [x, y] of allE) {
+        for (const edge of allE) {
+          const [x, y] = edge;
           if (S.has(x) || S.has(y)) continue;
-          const [r, s] = ends(x, y);
+          const [r, s] = ends(edge);
           for (const v of inS) if (segBox(r, s, bb(v), 4)) return false;
         }
         return true;

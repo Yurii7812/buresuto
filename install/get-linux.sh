@@ -60,6 +60,8 @@ if ! { npm install --no-audit --no-fund && node node_modules/electron/install.js
   say "失敗しました。前の状態のまま残しています"
   cd "$ROOT"; if [ "$MOVED" = 1 ] && [ -d "$NEW/node_modules" ]; then mv "$NEW/node_modules" "$APP/node_modules"; fi; rm -rf "$NEW"; exit 1
 fi
+# 更新管理は開発用の Git 作業ツリーを保護する。配布用の組み立てから Git の管理情報だけを外す。
+rm -rf "$NEW/.git"
 [ -d "$APP" ] && mv "$APP" "$OLD"
 mv "$NEW" "$APP"; rm -rf "$OLD"; cd "$APP"
 # ---- 起動コマンド
@@ -71,6 +73,7 @@ APP="$ROOT/src"
 if [ -d "$ROOT/node/bin" ]; then PATH="$ROOT/node/bin:$PATH"; export PATH; fi
 case "${1:-}" in
   --update)
+    if [ -f "$APP/tools/updater/updater.mjs" ] && [ ! -e "$APP/.git" ]; then exec node "$APP/tools/updater/updater.mjs" update --now; fi
     if [ -f "$APP/install/get-linux.sh" ]; then exec sh "$APP/install/get-linux.sh"; fi
     exec sh -c 'curl -fsSL https://raw.githubusercontent.com/Yurii7812/buresuto/main/install/bootstrap.sh | sh' ;;
   --version) exec node -p 'require(process.argv[1]).version' "$APP/package.json" ;;

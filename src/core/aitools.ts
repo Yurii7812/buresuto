@@ -33,6 +33,8 @@ export const AI_INSTRUCTIONS = `BURESUTO is the user's note app: an infinite-can
 - If the user says "BURESUTOの修正をやっておいて" (or "ブレストの修正やっといて"): open the board titled "BURESUTOの修正" (the user's change-request board; "BURESUTO" is an older name) and read its node "AI向け：ここから読む". Do the red "修正N" items that are not yet grouped (a "修正N" board means done), lowest number first. Write what you did in a brown (fill 2) child node starting with "AIの対応:". Whether an item counts as done is the user's decision.
 - Start with read_overview for the target board, or root if unknown. Search related records with alternatives, a small limit, and compact: true. Read only relevant items. Use list_boards for a whole-vault inventory.
 - Batch new items, references and links in add_items. Omit coordinates to lay out only additions automatically.
+- Connect every new item to a relevant item in the same call. If no link is supplied, the app links it to its board so it is still reachable.
+- When a diary topic grows or at the end of the day, find its existing topic board with compact search. Reuse the same ID with add_items.references for a citation or add_membership for membership. Keep the original in the diary.
 - Every tool call is one undo step for the user (Ctrl+Z). Do not delete or move the user's items unless asked.
 - Layout is the app's job: never pass x/y. You write short text (one idea per node) and decide meaning: which items belong together (group_items), what each layer says (a one-line summary at the top of each group), and where a decision lives.
 - Reading should work top-down: the upper boards hold summaries and references, details sit below. When a hub has more than about 7 children or a board mixes topics, group them by meaning with group_items (with from = the hub and a summary) instead of adding more siblings.
@@ -134,6 +136,17 @@ export const AI_TOOLS: { name: string; description: string; inputSchema: Json; r
       },
       required: ["board_id"],
     },
+  },
+  {
+    name: "update_status",
+    description: "Read the running app version and last automatic-update result on this PC.",
+    readOnly: true,
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "add_membership",
+    description: "Add an existing item to another board without changing its ID or removing it from existing boards. A citation already in the destination remains in place.",
+    inputSchema: { type: "object", properties: { board_id: S("destination board id"), id: S("existing item id") }, required: ["board_id", "id"] },
   },
   {
     name: "update_items",
@@ -427,6 +440,19 @@ async function run(host: AiHost, name: string, a: Json): Promise<{ out: unknown;
       v.trash(ids);
       return { out: { deleted: ids.length }, changed: `${ids.length} 個を消しました(Ctrl+Z で戻せます)` };
     }
+    case "add_membership": {
+      const b = boardOf(v, a.board_id);
+      const id = str(a.id) ?? "";
+      need(v.get(id) && v.canContain(b, id), "item not found or membership would create a cycle");
+      const existing = v.itemPos(b, id);
+      if (existing) return { out: { id, board_id: b, placement: existing.ref ? "citation" : "member" } };
+      const e = extent(host, b);
+      v.tx(() => {
+        v.addToGroup(b, id, e.x1 + 60, e.y0);
+        tidyBoard(host, b, new Set([id]));
+      });
+      return { out: { id, board_id: b, placement: "member" }, changed: "所属を追加しました" };
+    }
     case "group_items": {
       const b = boardOf(v, a.board_id);
       const groups = Array.isArray(a.groups) ? (a.groups as Json[]) : [];
@@ -444,10 +470,11 @@ async function run(host: AiHost, name: string, a: Json): Promise<{ out: unknown;
           const sum = str(g.summary)?.trim();
           if (sum) {
             const its = v.itemsOf(gm.id);
-            v.create({ type: "text", title: sum, group: gm.id, x: Math.min(...its.map((i) => i.x)), y: Math.min(...its.map((i) => i.y)) - 90, fill: 3 });
+            const summary = v.create({ type: "text", title: sum, group: gm.id, x: Math.min(...its.map((i) => i.x)), y: Math.min(...its.map((i) => i.y)) - 90, fill: 3 });
+            putLink(v, gm.id, summary.id, "line");
           }
           const from = str(g.from);
-          if (from && v.itemPos(b, from)) putLink(v, from, gm.id, "line");
+          putLink(v, from && v.itemPos(b, from) ? from : b, gm.id, "line");
           tidyBoard(host, gm.id, null);
           made.push({ title: title!, id: gm.id, items: ids.length });
         }
@@ -515,7 +542,13 @@ async function run(host: AiHost, name: string, a: Json): Promise<{ out: unknown;
       const due = str(a.due)?.trim(), time = str(a.time)?.trim();
       need(!due || /^\d{4}-\d{2}-\d{2}$/.test(due), "due must be YYYY-MM-DD");
       need(!time || /^\d{1,2}:\d{2}$/.test(time), "time must be HH:MM");
-      const t = addTask(v, text, due, time);
+      const t = v.tx(() => {
+        const task = addTask(v, text, due, time);
+        const checklist = v.get(task.note)!;
+        if (!checklist.links.some((l) => v.get(l.to)) && !v.backlinksOf(checklist.id).length)
+          putLink(v, ROOT_ID, checklist.id, "line");
+        return task;
+      });
       return { out: { id: t.id, checklist: t.note }, changed: "タスクを足しました" };
     }
     case "task_done": {
@@ -667,6 +700,8 @@ async function addItems(host: AiHost, a: Json): Promise<{ out: unknown; changed?
   };
   const L = links.map((l) => ({ from: ref(l.from), to: ref(l.to), kind: l.kind, label: str(l.label) }));
   const ids: string[] = [];
+  const parents: string[] = [];
+  let lineCount = 0;
   const touched = new Set<string>();
   const freshByGroup = new Map<string, Set<string>>();
   const markFresh = (group: string, id: string) => {
@@ -700,6 +735,7 @@ async function addItems(host: AiHost, a: Json): Promise<{ out: unknown; changed?
         file: img?.rel,
       });
       ids[i] = n.id;
+      parents[i] = g;
       touched.add(g);
       if (num(it.x) === undefined || num(it.y) === undefined) markFresh(g, n.id);
       k++;
@@ -714,7 +750,20 @@ async function addItems(host: AiHost, a: Json): Promise<{ out: unknown; changed?
       if (quote.x === undefined || quote.y === undefined) markFresh(g, quote.id);
     }
     const id = (r: string) => (r.startsWith("\u0001") ? ids[Number(r.slice(1))] : r);
-    for (const l of L) putLink(v, id(l.from), id(l.to), l.kind, l.label);
+    const linked = new Set<string>();
+    for (const l of L) {
+      const from = id(l.from), to = id(l.to);
+      if (from === to) continue;
+      putLink(v, from, to, l.kind, l.label);
+      linked.add(from);
+      linked.add(to);
+      lineCount++;
+    }
+    ids.forEach((item, i) => {
+      if (linked.has(item)) return;
+      putLink(v, parents[i], item, "line");
+      lineCount++;
+    });
     // 置き場所の無い物は、つながっている物の近くへ(そのあと整理)
     if (layout !== "none")
       for (const g of touched) {
@@ -748,8 +797,8 @@ async function addItems(host: AiHost, a: Json): Promise<{ out: unknown; changed?
       }
   });
   const made = items.map((it, i) => ({ ...(str(it.key) ? { key: str(it.key) } : {}), id: ids[i], ...(imgs[i] ? { file: imgs[i]!.rel } : {}) }));
-  return { out: { added: made, lines: L.length, ...(references.length ? { quoted } : {}) },
-    changed: items.length || quoted.length || L.length
-      ? `${items.length} 個追加・${quoted.length} 個引用・${L.length} 本接続`
+  return { out: { added: made, lines: lineCount, ...(references.length ? { quoted } : {}) },
+    changed: items.length || quoted.length || lineCount
+      ? `${items.length} 個追加・${quoted.length} 個引用・${lineCount} 本接続`
       : undefined };
 }

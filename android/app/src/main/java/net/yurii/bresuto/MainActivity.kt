@@ -11,11 +11,6 @@ import android.provider.Settings
 import android.net.Uri
 import android.os.Bundle
 import android.util.Base64
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
-import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
-import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import android.webkit.*
 import android.widget.EditText
 import org.json.JSONArray
@@ -34,7 +29,6 @@ class MainActivity : Activity() {
     private val root: File get() = getExternalFilesDir(null) ?: filesDir
     private val inbox: File get() = File(root, "inbox").also { it.mkdirs() }
     private val trash: File get() = File(root, "trash").also { it.mkdirs() }   // スマホのごみ箱（消した写真・録音。戻せる）
-    private var scanMode = "card"
     private fun js(code: String) = runOnUiThread { web.evaluateJavascript(code, null) }
     private fun safe(name: String): Boolean = Regex("^[A-Za-z0-9][A-Za-z0-9._-]*$").matches(name) && !name.contains("..")
 
@@ -111,65 +105,12 @@ class MainActivity : Activity() {
     }
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
-        if (code == 5) { onScanned(result, data); return }
         if (code != 2) return
         val cb = chooser ?: return; chooser = null
         val uris = ArrayList<Uri>()
         if (result == RESULT_OK && data != null) { data.clipData?.let { c -> for (i in 0 until c.itemCount) uris.add(c.getItemAt(i).uri) } ?: data.data?.let { uris.add(it) } }
         cb.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
     }
-    // 文書スキャナーの結果: 縁で切り取った写真を受信箱に置き、画面に名前を渡す。見開き（spread）は、1 枚のまま渡し、折り目の位置も教える（分けるのは画面）
-    private fun onScanned(result: Int, data: Intent?) {
-        val r = if (result == RESULT_OK && data != null) GmsDocumentScanningResult.fromActivityResultIntent(data) else null
-        val pages = r?.pages ?: emptyList()
-        if (pages.isEmpty()) { js("window.onScanned&&window.onScanned('[]')"); return }
-        val mode = scanMode
-        Thread {
-            val out = JSONArray(); val t = System.currentTimeMillis()
-            pages.forEachIndexed { i, pg ->
-                try {
-                    val bytes = contentResolver.openInputStream(pg.imageUri)?.use { it.readBytes() } ?: return@forEachIndexed
-                    if (mode == "spread") {
-                        // 見開きは、1 枚のまま受信箱に置き、折り目（背骨）の位置を画像から探して、画面に渡す。分けるのは、画面で位置を確かめてから
-                        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }; BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
-                        val name = "pmfull-$t-$i.jpg"; val tmp = File(inbox, "$name.tmp"); tmp.writeBytes(bytes); tmp.renameTo(File(inbox, name))
-                        out.put(JSONObject().put("full", name).put("ratio", gutter(bytes, o.outWidth, o.outHeight)).put("w", o.outWidth).put("h", o.outHeight))
-                    } else {
-                        val name = "paper-$t-$i.jpg"; val tmp = File(inbox, "$name.tmp"); tmp.writeBytes(bytes); tmp.renameTo(File(inbox, name)); out.put(JSONArray().put(name))
-                    }
-                } catch (e: Exception) { }
-            }
-            js("window.onScanned&&window.onScanned(" + JSONObject.quote(out.toString()) + ")")
-        }.start()
-    }
-
-    // 見開きの折り目: 長い辺の方向に、明るさの「谷」（背骨の影・縫い目）を探す。見つからなければ、真ん中
-    private fun gutter(bytes: ByteArray, w: Int, h: Int): Double {
-        try {
-            var s = 1; while (maxOf(w, h) / s > 900) s *= 2
-            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = s }) ?: return 0.5
-            val bw = bmp.width; val bh = bmp.height; val landscape = bw >= bh
-            val px = IntArray(bw * bh); bmp.getPixels(px, 0, bw, 0, 0, bw, bh); bmp.recycle()
-            val len = if (landscape) bw else bh; val cross = if (landscape) bh else bw
-            val lo = (cross * 0.12).toInt(); val hi = (cross * 0.88).toInt()
-            val prof = DoubleArray(len)
-            for (a in 0 until len) {
-                var sum = 0.0
-                for (c in lo until hi) { val p = if (landscape) px[c * bw + a] else px[a * bw + c]; sum += 0.299 * ((p shr 16) and 255) + 0.587 * ((p shr 8) and 255) + 0.114 * (p and 255) }
-                prof[a] = sum / (hi - lo)
-            }
-            val win = maxOf(2, (len * 0.012).toInt()); val sm = DoubleArray(len)
-            for (a in 0 until len) { var t = 0.0; var n = 0; for (k in -win..win) { val j = a + k; if (j in 0 until len) { t += prof[j]; n++ } }; sm[a] = t / n }
-            val far = maxOf(win * 3, (len * 0.05).toInt()); var best = -1; var bestScore = 0.0
-            for (a in (len * 0.36).toInt()..(len * 0.64).toInt()) {
-                val l = sm.getOrNull(a - far) ?: continue; val r = sm.getOrNull(a + far) ?: continue
-                val score = (l + r) / 2 - sm[a]   // 両わきより、どれだけ暗いか
-                if (score > bestScore) { bestScore = score; best = a }
-            }
-            return if (best >= 0 && bestScore >= 5.0) best.toDouble() / len else 0.5
-        } catch (e: Exception) { return 0.5 }
-    }
-
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         web.evaluateJavascript("(window.onBack&&window.onBack())===true") { if (it != "true") moveTaskToBack(true) }
@@ -190,21 +131,16 @@ class MainActivity : Activity() {
             val a = JSONArray(); inbox.listFiles()?.sortedBy { it.name }?.forEach { if (it.isFile && !it.name.endsWith(".tmp")) a.put(JSONObject().put("name", it.name).put("size", it.length())) }; return a.toString()
         }
         @JavascriptInterface fun read(name: String): String = if (safe(name)) File(inbox, name).takeIf { it.isFile }?.readText() ?: "" else ""
-        @JavascriptInterface fun write(name: String, text: String): Boolean = put(name, text.toByteArray(Charsets.UTF_8))
+        @JavascriptInterface fun write(name: String, text: String): Boolean {
+            val saved = put(name, text.toByteArray(Charsets.UTF_8))
+            if (saved && name.startsWith("chat-") && name.endsWith(".json")) ChatDelivery.schedule(this@MainActivity)
+            return saved
+        }
         @JavascriptInterface fun writeB64(name: String, b64: String): Boolean = put(name, Base64.decode(b64, Base64.DEFAULT))
         @JavascriptInterface fun remove(name: String): Boolean = safe(name) && File(inbox, name).delete()
         // PC が置いたもの（取り込み済みの印だけ）
         @JavascriptInterface fun meta(name: String): String = if (name == "imported.json" || name == "kinds.json" || name == "tasks_done.json") File(root, name).takeIf { it.isFile }?.readText() ?: "" else ""   // kinds.json: PC の時系列記録の種類（項目の名前だけ）
         @JavascriptInterface fun url(name: String): String = if (safe(name)) "https://$host/inbox/$name" else ""
-        // 紙の写真: 文書スキャナー（縁を見つけて切り取る。四隅は指で直せる）。mode: card（カード）／spread（メモ帳の見開き → 2 ページ）
-        @JavascriptInterface fun scan(mode: String) = runOnUiThread {
-            scanMode = if (mode == "spread") "spread" else "card"
-            val opts = GmsDocumentScannerOptions.Builder().setGalleryImportAllowed(true).setPageLimit(if (scanMode == "spread") 20 else 40)
-                .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG).setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL).build()
-            GmsDocumentScanning.getClient(opts).getStartScanIntent(this@MainActivity)
-                .addOnSuccessListener { sender -> try { startIntentSenderForResult(sender, 5, null, 0, 0, 0) } catch (e: Exception) { js("window.onScanFail&&window.onScanFail(" + JSONObject.quote(e.message ?: "") + ")") } }
-                .addOnFailureListener { e -> js("window.onScanFail&&window.onScanFail(" + JSONObject.quote(e.message ?: "") + ")") }
-        }
         // ごみ箱: 受信箱のファイルを trash/ へ移す（戻せる）。名前の頭に、消した時刻を付ける
         @JavascriptInterface fun toTrash(name: String): Boolean = safe(name) && File(inbox, name).let { f -> f.isFile && (File(trash, "${System.currentTimeMillis()}-$name").let { dst -> f.renameTo(dst) || (runCatching { f.copyTo(dst, true); f.delete() }.getOrDefault(false)) }) }   // 移せなければ、写して消す
         @JavascriptInterface fun trashList(): String {
@@ -229,7 +165,7 @@ class MainActivity : Activity() {
         @JavascriptInterface fun alarmGet(): String = Alarm.toJson(this@MainActivity)
         @JavascriptInterface fun alarmSet(json: String): String {
             val o = JSONObject(json)
-            Alarm.save(this@MainActivity, Alarm.Cfg(o.optBoolean("on"), o.optInt("minutes", 60), o.optInt("from", 9), o.optInt("to", 23), o.optInt("ring", 0)))
+            Alarm.save(this@MainActivity, Alarm.Cfg(o.optBoolean("on"), o.optInt("minutes", 30), o.optInt("from", 9), o.optInt("to", 23), o.optInt("ring", 0), o.optBoolean("alarm")))
             Alarm.schedule(this@MainActivity)
             return Alarm.toJson(this@MainActivity)
         }
@@ -241,12 +177,20 @@ class MainActivity : Activity() {
             if (Build.VERSION.SDK_INT >= 31) startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))
         }
         // PC の受信箱へ送る・返事を聞く(2026-12-04 修正25)。https だけ。結果は window.onHttp(番号, 状態, 本文) で返す(0 = つながらない)
+        @JavascriptInterface fun sendChatPending(id: Int) {
+            ChatDelivery.schedule(this@MainActivity)
+            ChatDelivery.worker.submit {
+                val code = ChatDelivery.send(this@MainActivity)
+                js("window.onHttp&&window.onHttp($id,$code,'')")
+            }
+        }
         @JavascriptInterface fun http(id: Int, method: String, url: String, body: String) {
             if (!url.startsWith("https://") && !url.startsWith("http://127.0.0.1")) { js("window.onHttp&&window.onHttp($id,0,'')"); return }
             Thread {
                 var code = 0; var text = ""
                 try {
                     val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                    c.instanceFollowRedirects = false
                     c.requestMethod = if (method == "POST") "POST" else "GET"
                     c.connectTimeout = 15000; c.readTimeout = 30000
                     c.setRequestProperty("ngrok-skip-browser-warning", "1")
@@ -259,8 +203,6 @@ class MainActivity : Activity() {
         }
         // 時刻つきのタスクの通知を予約し直す(修正25)。json = [{ id, text, at(ミリ秒) }]
         @JavascriptInterface fun taskAlarms(json: String) { TaskNotify.schedule(this@MainActivity, json) }
-        // 受信箱の写真を base64 で(送るときに使う)
-        @JavascriptInterface fun readB64(name: String): String = if (safe(name)) File(inbox, name).takeIf { it.isFile }?.let { Base64.encodeToString(it.readBytes(), Base64.NO_WRAP) } ?: "" else ""
         @JavascriptInterface fun pref(key: String): String = getSharedPreferences("yn", MODE_PRIVATE).getString(key, "") ?: ""
         @JavascriptInterface fun setPref(key: String, value: String) { getSharedPreferences("yn", MODE_PRIVATE).edit().putString(key, value).apply() }
         private fun put(name: String, bytes: ByteArray): Boolean {

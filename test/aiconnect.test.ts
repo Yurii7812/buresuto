@@ -69,6 +69,32 @@ describe("AI への最初の説明", () => {
 });
 
 describe("AI の道具", () => {
+  it("孤立する新規ノードは所属先に接続する", async () => {
+    const group = v.create({ type: "group", title: "記録", group: ROOT_ID, x: 0, y: 0 });
+    const r = await call("add_items", {
+      board_id: group.id,
+      items: [{ key: "note", title: "メモ" }],
+      links: [{ from: "note", to: "note" }],
+    });
+    const id = r.json.added[0].id;
+    expect(v.findLine(group.id, id)).not.toBeNull();
+    expect(v.findLine(id, id)).toBeNull();
+  });
+
+  it("同じ ID の複数所属を追加し、再実行しても複製しない", async () => {
+    const diary = v.create({ type: "group", title: "日記", group: ROOT_ID, x: 0, y: 0 });
+    const topic = v.create({ type: "group", title: "数珠", group: ROOT_ID, x: 200, y: 0 });
+    const item = v.create({ type: "text", title: "左手にかける", group: diary.id, x: 0, y: 0 });
+    const args = { board_id: topic.id, id: item.id };
+    expect((await call("add_membership", args)).json.placement).toBe("member");
+    expect((await call("add_membership", args)).json.placement).toBe("member");
+    expect(v.parentsOf(item.id).sort()).toEqual([diary.id, topic.id].sort());
+    expect(v.itemsOf(topic.id)).toHaveLength(1);
+    expect((await call("add_membership", { board_id: diary.id, id: diary.id })).isError).toBe(true);
+    v.undo();
+    expect(v.parentsOf(item.id)).toEqual([diary.id]);
+  });
+
   it("木を 1 回で足す: 鍵で線を結び、画像は取ってきて画像のノードに。1 回の Ctrl+Z で全部戻る", async () => {
     const hub = v.create({ type: "text", title: "数珠", group: ROOT_ID, x: 0, y: 0 });
     const depth = v.undoDepth();
