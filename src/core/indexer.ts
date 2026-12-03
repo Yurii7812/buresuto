@@ -4,6 +4,8 @@
 import { bodyLinkTargets } from "./links";
 import type { TDNode } from "./types";
 
+const normalize = (text: string) => text.normalize("NFKC").toLowerCase();
+
 interface Contribution {
   members: string[];
   refs: string[];
@@ -59,7 +61,7 @@ export class Index {
       s.add(id);
     }
     this.contrib.set(id, { members, refs, linkTargets });
-    this.haystack.set(id, { title: node.title.toLowerCase(), body: node.body.toLowerCase() });
+    this.haystack.set(id, { title: normalize(node.title), body: normalize(node.body) });
   }
 
   parentsOf(id: string): string[] {
@@ -96,7 +98,7 @@ export class Index {
 
   /** 題と本文で検索する。語を空白で区切り、すべてを含むものを返す。題に当たるものを先に */
   search(query: string, limit = 50): string[] {
-    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const words = normalize(query).split(/\s+/).filter(Boolean);
     if (!words.length) return [];
     const scored: { id: string; score: number; title: string }[] = [];
     for (const [id, h] of this.haystack) {

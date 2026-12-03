@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { fromJsonCanvas, toJsonCanvas, toOpml, toOutlineText } from "../src/core/share";
 import { parseOutlineGraph, parseOutline } from "../src/core/outline";
 import { ROOT_ID } from "../src/core/types";
+import { cloudflaredAsset } from "../src/main/share";
 import { openVault, tempDir } from "./helpers";
 
 let clean = () => {};
@@ -72,5 +73,15 @@ describe("共有の書き出し(2026-11-28)", () => {
     const o = toOpml(v, ROOT_ID, rect, "ホーム");
     expect(o).toContain("<opml");
     expect(parseOutline(o).map((n) => n.title)).toContain("農業");
+  });
+});
+
+describe("cloudflared の自動ダウンロード", () => {
+  it("OS と CPU から公式の実行ファイル名を選ぶ", () => {
+    expect(cloudflaredAsset("linux", "x64")).toBe("cloudflared-linux-amd64");
+    expect(cloudflaredAsset("linux", "arm64")).toBe("cloudflared-linux-arm64");
+    expect(cloudflaredAsset("win32", "x64")).toBe("cloudflared-windows-amd64.exe");
+    expect(cloudflaredAsset("darwin", "arm64")).toBeNull();
+    expect(cloudflaredAsset("linux", "ia32")).toBeNull();
   });
 });

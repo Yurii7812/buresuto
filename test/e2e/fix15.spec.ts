@@ -749,3 +749,38 @@ test("バックリンクは元ノードの周りに散らし、日本語のタ�
   }
   await shot("backlinks-natural-layout");
 });
+
+test("整理: 線の長いラベルとノードにそれぞれ余白を確保する", async () => {
+  const ids = await page.evaluate(() => {
+    const { canvas, vault } = (window as any).__app;
+    const create = (title: string, x: number, y: number) =>
+      vault.create({ type: "text", title, group: canvas.group, x, y }).id;
+    const hub = create("起点", 150, 200);
+    const detail = create("重なった詳細", 170, 200);
+    const far = create("離れた短い枝", 930, 202);
+    const outside = create("範囲外", 370, 160);
+    vault.addLink(hub, detail);
+    vault.setLinkLabel(hub, detail, "詳しい根拠と結論の関係をここに示す");
+    vault.addLink(hub, far);
+    canvas.renderNow();
+    canvas.setSelection([hub, detail, far]);
+    return { hub, detail, far, outside };
+  });
+  const geometry = () => page.evaluate((ids) => {
+    const { canvas } = (window as any).__app;
+    return Object.fromEntries(Object.entries(ids).map(([key, id]) => [key, canvas.rectOf(id)]));
+  }, ids);
+  const before = await geometry();
+  await page.getByRole("button", { name: "整理", exact: true }).click();
+  const after = await geometry();
+  const label = await page.locator(`.elabel[data-from="${ids.hub}"][data-to="${ids.detail}"] .elabel-bg`).boundingBox();
+  expect(label).toBeTruthy();
+  for (const id of Object.values(ids)) {
+    const node = await page.locator(`.node[data-id="${id}"]`).boundingBox();
+    expect(node).toBeTruthy();
+    expect(node!.x + node!.width <= label!.x || label!.x + label!.width <= node!.x ||
+      node!.y + node!.height <= label!.y || label!.y + label!.height <= node!.y).toBe(true);
+  }
+  expect(Math.hypot(after.far.x - after.hub.x, after.far.y - after.hub.y)).toBeLessThan(400);
+  expect(after.outside).toEqual(before.outside);
+});

@@ -8,11 +8,11 @@ import { isImageFile, Canvas, groupPrefs, PRESET_COLORS, refClipboard, type PenS
 import { BodyPopup } from "./editor";
 import type { GraphMode } from "./graph";
 import { DEFAULT_IMAGE, exportGroup, type ExportKind, type ImageOpts } from "./exporter";
+import { cleanKind, dayGroupTitle, parseRecordTitle } from "../core/records";
 import { attentionItems, attentionOf, ensureAttention, previousAttentionDay, setAttention } from "../core/attention";
-import { cleanKind, dayGroupTitle } from "../core/records";
 import { allTags } from "../core/tags";
 import { CUSTOM_FILE, parseCustomSets, setCustomPromptSets, type CustomPromptSet } from "../decks/prompts";
-import { dayGroups, findDayGroup, findRecordNote, isDayGroup, KINDS_FILE, parseKinds, RecordsView, type RecordEntry, type RecordKind } from "./records";
+import { adjacentDays, dayGroups, findDayGroup, findRecordNote, isDayGroup, KINDS_FILE, parseKinds, RecordsView, type RecordEntry, type RecordKind } from "./records";
 import { showGroupTree } from "./grouptree";
 import type { Rect } from "../core/placement";
 import { openPicker } from "./picker";
@@ -164,6 +164,9 @@ class App {
   private upBtn!: HTMLButtonElement;
   private btnBack!: HTMLButtonElement;
   private btnFwd!: HTMLButtonElement;
+  private dayNav!: HTMLElement;
+  private dayButtons!: [HTMLButtonElement, HTMLButtonElement];
+  private dayTargets: [string | null, string | null] = [null, null];
   private btnDraw!: HTMLButtonElement;
   private btnPen!: HTMLButtonElement;
   private backlinksMode = false;
@@ -305,7 +308,7 @@ class App {
     this.renameBtn = h("button", { class: "tbtn title-edit", title: T.groupRename, "aria-label": T.groupRename });
     this.renameBtn.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="M14 7l3 3"/></svg>';
     this.renameBtn.addEventListener("click", () => this.editTitle());
-    this.titleBox = h("div", { class: "tb-center" }, this.titleEl, this.renameBtn);
+
     // 上のグループへ(← → の右隣。2026-11-23 利用者の希望)。所属先が 1 つならすぐ上がり、複数なら選ぶ
     this.upBtn = h("button", { class: "tbtn group-up", title: T.upMenu + " (Ctrl+↑)", "aria-label": T.upMenu, text: "↑" });
     this.upBtn.addEventListener("click", () => this.goUp());
@@ -313,6 +316,15 @@ class App {
       e.preventDefault();
       this.ancestorMenu();
     });
+    const dayButton = (direction: 0 | 1, label: string, arrow: string, key: string): HTMLButtonElement => {
+      const button = h("button", { class: "tbtn day-step", type: "button", text: arrow,
+        title: `${label} (Ctrl+Shift+${arrow})`, "aria-label": label, "aria-keyshortcuts": `Control+Shift+${key}` });
+      button.addEventListener("click", () => this.goAdjacentDay(direction));
+      return button;
+    };
+    this.dayButtons = [dayButton(0, T.dayPrevious, "←", "ArrowLeft"), dayButton(1, T.dayNext, "→", "ArrowRight")];
+    this.dayNav = h("nav", { class: "day-nav", hidden: true, "aria-label": T.dayNavigation }, ...this.dayButtons);
+    this.titleBox = h("div", { class: "tb-center" }, this.titleEl, this.renameBtn, this.dayNav);
     const search = h("button", { class: "searchbox", text: T.searchPlaceholder });
     search.addEventListener("click", () => {
       if (this.sharedActive) this.showSharedTab(false);
@@ -1005,6 +1017,7 @@ class App {
   }
   private renderTabs(): void {
     if (!this.tabBar || this.tabDrag) return; // ドラッグの間は作り直さない
+    this.updateDayNavigation();
     const split = !!this.peek;
     // 分けていないときは上に 1 列(1 枚なら出さない)。分けたときは、左右それぞれの見出しにタブの列
     const top = !!this.shared || (!split && this.tabs.length >= 2);
@@ -1294,6 +1307,58 @@ class App {
     if (parentNotes[0]) this.vault.addLink(parentNotes[0], id);
     if (childNotes.length && !parentNotes.length && !findRecordNote(this.vault, day, kind, id)) for (const c of childNotes) this.vault.addLink(id, c);
     return id;
+  }
+
+  /** 日付ボード、または日付ボード内の記録ノートを読んでいるときの起点。 */
+  private dayContext(): { date: string; kind?: string } | null {
+    if (this.sharedActive) return null;
+    const side = this.activeSide();
+    const tab = this.tabsOf(side)[this.activeOf(side)];
+    const note = tab?.note ? this.vault.get(tab.note) : undefined;
+    if (note) {
+      const parents = this.vault.parentsOf(note.id).map((id) => isDayGroup(this.vault, id)).filter((day) => day !== null);
+      const parsed = parseRecordTitle(note.title);
+      const parent = parents.find((day) => day.date === parsed?.date) ?? parents[0];
+      return parent ? { date: parent.date, kind: parsed?.kind || note.title } : null;
+    }
+    return isDayGroup(this.vault, side === "left" ? this.canvas.group : this.peek!.group);
+  }
+
+  private updateDayNavigation(): void {
+    if (!this.dayNav || !this.canvas || !this.main) return;
+    const day = this.dayContext();
+    this.dayNav.hidden = !day;
+    this.dayTargets = day ? adjacentDays(this.vault, day.date) : [null, null];
+    for (const [i, button] of this.dayButtons.entries()) {
+      const target = this.dayTargets[i];
+      const name = i ? T.dayNext : T.dayPrevious;
+      button.disabled = !target;
+      const date = target && isDayGroup(this.vault, target)?.date;
+      button.title = `${name}${date ? " " + date : ""} (Ctrl+Shift+${i ? "→" : "←"})`;
+    }
+  }
+
+  private goAdjacentDay(direction: 0 | 1): boolean {
+    const day = this.dayContext();
+    const target = this.dayTargets[direction];
+    if (!day || !target || !this.vault.exists(target)) return false;
+    if (this.records) this.closeRecords();
+    if (this.paperOpen) this.closePaper();
+    const side = this.activeSide();
+    const note = day.kind && findRecordNote(this.vault, target, day.kind);
+    if (note) {
+      const tabs = this.tabsOf(side);
+      const open = tabs.findIndex((tab) => tab.note === note);
+      if (open >= 0) this.activate(side, open);
+      else {
+        const i = this.activeOf(side);
+        this.dropPopup(side);
+        tabs[i].note = note;
+        this.activate(side, i);
+      }
+    } else if (side === "right") this.openPeek(target);
+    else this.openGroup(target);
+    return true;
   }
 
   /** Ctrl+D: 今日のグループ(ホーム › 記録 › 年 › 月 › 日)を開く。日記のノートは開かない(2026-11-23 利用者) */
@@ -2381,7 +2446,9 @@ class App {
 
   /** 左右どちらを今使っているか(見出しに色を付けるだけ) */
   private setActivePane(p: "left" | "right"): void {
+    if (this.main.dataset.active === p) return;
     this.main.dataset.active = p;
+    this.updateDayNavigation();
   }
   /** 左の画面の幅の割合(0.2〜0.8) */
   private setSplit(r: number): void {
@@ -2889,6 +2956,11 @@ class App {
       if (e.ctrlKey && (e.key === "]" || e.code === "BracketRight")) {
         e.preventDefault();
         this.forward();
+        return;
+      }
+      if (e.ctrlKey && e.shiftKey && !e.altKey && !inField && (e.key === "ArrowLeft" || e.key === "ArrowRight") &&
+          this.goAdjacentDay(e.key === "ArrowLeft" ? 0 : 1)) {
+        e.preventDefault();
         return;
       }
       // 移動の履歴: Ctrl+← 戻る・Ctrl+→ 進む(統合仕様 1)。書いている最中はふつうのカーソル移動

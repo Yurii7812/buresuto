@@ -258,6 +258,40 @@ describe("URL を変わらないようにする(ngrok)", () => {
   });
 });
 
+it("要点だけを読み、別名で見つけた既存IDを、本文と線と一緒に引用する", async () => {
+  const source = v.create({ type: "group", title: "認知の記録", group: ROOT_ID, x: 0, y: 0 });
+  const original = v.create({ type: "text", title: "ＩＱ得点は検査で測る", fill: 3, group: source.id, x: 0, y: 0 });
+  v.create({ type: "note", title: "経過", body: "長い原文".repeat(100), group: source.id, x: 0, y: 60 });
+  const overview = await call("read_overview", { limit: 1 });
+  expect(overview.json.subjects).toEqual([{ id: source.id, title: source.title, summary: [{ id: original.id, title: original.title }] }]);
+  expect(overview.text).not.toContain("長い原文");
+  const search = await call("search", { query: "知能指数", alternatives: ["IQ", "得点"], limit: 2, compact: true });
+  expect(search.json).toEqual([{ id: original.id, title: original.title, type: "text", boards: [{ id: source.id, title: source.title }] }]);
+  const depth = v.undoDepth();
+  const r = await call("add_items", {
+    board_id: ROOT_ID,
+    items: [
+      { key: "detail", title: "要約", inside: "inner" },
+      { key: "inner", title: "論点", type: "board", inside: "outer" },
+      { key: "outer", title: "知能", type: "board" },
+    ],
+    references: [{ id: original.id, inside: "inner" }, { id: original.id, inside: "inner" }],
+    links: [{ from: "detail", to: original.id, kind: "dashed", label: "検査の定義" }],
+  });
+  const ids = Object.fromEntries((r.json.added as { key: string; id: string }[]).map(({ key, id }) => [key, id]));
+  expect(r.json.quoted).toEqual([original.id]);
+  expect(v.refsOf(ids.inner).map((m) => m.id)).toEqual([original.id]);
+  expect(v.parentsOf(original.id)).toEqual([source.id]);
+  expect(v.parentsOf(ids.detail)).toEqual([ids.inner]);
+  expect(v.parentsOf(ids.inner)).toEqual([ids.outer]);
+  expect(v.findLine(ids.detail, original.id)?.link).toMatchObject({ kind: "dashed", label: "検査の定義" });
+  expect(v.undoDepth()).toBe(depth + 1);
+  v.undo();
+  expect(v.get(ids.outer)).toBeUndefined();
+  expect(v.get(original.id)?.title).toBe(original.title);
+});
+
+
 describe("画像のアップロード(2026-12-03「生成画像を直接アップロードできない」)", () => {
   const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
   it("add_items の image_base64: data: URL つきでも無しでも、画像のノードになる。image_asset は assets/ の物だけ", async () => {

@@ -4,9 +4,9 @@
 // - 最新の状態をここで持ち、あとから入った人にも渡す。終えると、みんなに「終わり」を送る(それぞれ自分のホームに保存する)
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, promises as fs } from "node:fs";
+import { chmodSync, existsSync, promises as fs } from "node:fs";
 import { createServer, type Server } from "node:http";
-import { networkInterfaces } from "node:os";
+import { homedir, networkInterfaces } from "node:os";
 import * as path from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
 import { applyOps, emptyBoard, type BoardState, type Op, type Person } from "../core/session";
@@ -31,6 +31,35 @@ const WORDS = ["sora", "umi", "yama", "hana", "kaze", "hoshi", "mori", "kawa", "
 function newCode(): string {
   const b = randomBytes(4);
   return `${WORDS[b[0] % WORDS.length]}-${WORDS[b[1] % WORDS.length]}-${String(b.readUInt16BE(2) % 10000).padStart(4, "0")}`;
+}
+
+/** Cloudflare 公式のリリースにある、そのまま動く実行ファイルの名前(mac は tgz なので対象外=null) */
+export function cloudflaredAsset(platform: string, arch: string): string | null {
+  const a = arch === "x64" ? "amd64" : arch === "arm64" ? "arm64" : null;
+  if (!a) return null;
+  if (platform === "linux") return `cloudflared-linux-${a}`;
+  if (platform === "win32" && a === "amd64") return "cloudflared-windows-amd64.exe";
+  return null;
+}
+
+/** cloudflared が無いとき、公式リリースから binDir に取ってくる(初回だけ。2026-12-01 利用者「簡単に共有」) */
+async function downloadCloudflared(dest: string): Promise<void> {
+  const asset = cloudflaredAsset(process.platform, process.arch);
+  if (!asset) throw new Error("この環境の cloudflared は自動では入れられません。手で入れてください");
+  const res = await fetch(`https://github.com/cloudflare/cloudflared/releases/latest/download/${asset}`, { signal: AbortSignal.timeout(120000) });
+  if (!res.ok) throw new Error(`cloudflared をダウンロードできませんでした(HTTP ${res.status})`);
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.length < 1024 * 1024) throw new Error("cloudflared のダウンロードが途中で切れました");
+  await fs.mkdir(path.dirname(dest), { recursive: true });
+  const tmp = `${dest}.part`;
+  await fs.writeFile(tmp, buf);
+  chmodSync(tmp, 0o755);
+  await fs.rename(tmp, dest);
+}
+
+/** PATH のどこかに実行ファイルがあるか */
+async function onPath(exe: string): Promise<boolean> {
+  return (process.env.PATH ?? "").split(path.delimiter).some((d) => d && existsSync(path.join(d, exe)));
 }
 
 export class ShareServer {
@@ -92,10 +121,16 @@ export class ShareServer {
   }
 
   /** cloudflared の一時的なトンネル(アカウント不要)。URL が出るまで待つ */
-  private openTunnel(port: number): Promise<string> {
+  private async openTunnel(port: number): Promise<string> {
     const exe = process.platform === "win32" ? "cloudflared.exe" : "cloudflared";
-    const local = path.join(this.binDir, exe);
-    const cmd = existsSync(local) ? local : exe;
+    // ランチャーから起動すると PATH に ~/.local/bin などが入っていないので、よくある場所も自分で探す
+    const found = [path.join(this.binDir, exe), path.join(homedir(), ".local/bin", exe), path.join(homedir(), "bin", exe), `/usr/local/bin/${exe}`, `/usr/bin/${exe}`, `/opt/homebrew/bin/${exe}`].find((f) => existsSync(f));
+    let cmd = found ?? exe;
+    if (!found && !(await onPath(exe))) {
+      const dest = path.join(this.binDir, exe);
+      await downloadCloudflared(dest);
+      cmd = dest;
+    }
     return new Promise((ok, ng) => {
       let done = false;
       const p = spawn(cmd, ["tunnel", "--no-autoupdate", "--url", `http://127.0.0.1:${port}`], { stdio: ["ignore", "pipe", "pipe"] });

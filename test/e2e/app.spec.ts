@@ -2276,3 +2276,34 @@ test("2026-11-26 修正14: ノートもタブで開く・タブを右へドラ�
   await expect(page.locator(".main.split")).toHaveCount(0);
   await expect(page.locator(".tabbar .tab")).toHaveCount(3);
 });
+
+test("日記の前後移動: 日付の空白と月をまたぎ、同じ種類のノートは続けて読める", async () => {
+  const ids = await page.evaluate(() => {
+    const a = (window as any).__app;
+    const first = a.dayGroupFor("2026-01-30");
+    const second = a.dayGroupFor("2026-02-02");
+    a.vault.update(second, { title: "2026-02-02-再開" });
+    const one = a.vault.create({ type: "note", title: "2026-01-30-ノード記録", body: "最初のノード記録", group: first, x: 0, y: 0 }).id;
+    const two = a.vault.create({ type: "note", title: "2026-02-02-ノード記録", body: "次のノード記録", group: second, x: 0, y: 0 }).id;
+    a.openGroup(second);
+    return { one, two };
+  });
+  const previous = page.getByRole("button", { name: "前の日記", exact: true });
+  const next = page.getByRole("button", { name: "次の日記", exact: true });
+  await expect(next).toBeDisabled();
+  await previous.click();
+  await expect(page.locator(".group-title")).toHaveText("2026-01-30");
+  await expect(previous).toBeDisabled();
+  await page.keyboard.press("Control+Shift+ArrowRight");
+  await expect(page.locator(".group-title")).toHaveText("2026-02-02-再開");
+
+  await page.evaluate((id) => (window as any).__app.openBody(id), ids.two);
+  await expect(page.locator(".popup.expanded .ProseMirror")).toContainText("次のノード記録");
+  await previous.click();
+  await expect(page.locator(".popup.expanded .ProseMirror")).toContainText("最初のノード記録");
+  await next.click();
+  await expect(page.locator(".popup.expanded .ProseMirror")).toContainText("次のノード記録");
+  await expect(page.locator(".tab.active")).toContainText("2026-02-02-ノード記録");
+  await page.locator(".topbar .i-home").click();
+  await expect(page.getByRole("navigation", { name: "日記の日付移動" })).toBeHidden();
+});

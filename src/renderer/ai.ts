@@ -57,6 +57,7 @@ export class AiBridge {
         if (n.type === "note") return { w: Math.round(Math.min(260, tw + 30)), h: 64 };
         return { w: Math.round(tw + 10), h: lines.length * 23 + 6 };
       },
+      labelSize: (label, size) => ({ w: textWidth(label, size) + 14, h: size * 1.2 + 6 }),
       fetchImage: (url) => api().aiFetchImage(url),
     };
   }

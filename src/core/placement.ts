@@ -16,6 +16,36 @@ export function gap(a: Rect, b: Rect): number {
   return Math.hypot(dx, dy);
 }
 
+export function rectsOverlap(a: Rect, b: Rect, margin = 0): boolean {
+  return a.x < b.x + b.w + margin && b.x < a.x + a.w + margin &&
+    a.y < b.y + b.h + margin && b.y < a.y + a.h + margin;
+}
+
+/** 四方のうち、箱が重ならなくなるまでの移動が最も短い場所。 */
+export function separateRect(rect: Rect, obstacles: Rect[], margin: number): Rect {
+  let nearest = rect;
+  let distance = Infinity;
+  for (const axis of ["x", "y"] as const) {
+    const length = axis === "x" ? "w" : "h";
+    for (const direction of [-1, 1]) {
+      const candidate = { ...rect };
+      for (;;) {
+        const blocking = obstacles.filter((box) => rectsOverlap(candidate, box, margin));
+        if (!blocking.length) break;
+        candidate[axis] = direction > 0
+          ? Math.ceil(Math.max(...blocking.map((box) => box[axis] + box[length])) + margin)
+          : Math.floor(Math.min(...blocking.map((box) => box[axis])) - rect[length] - margin);
+      }
+      const d = Math.abs(candidate[axis] - rect[axis]);
+      if (d < distance) {
+        nearest = candidate;
+        distance = d;
+      }
+    }
+  }
+  return nearest;
+}
+
 /** 線分 (x1,y1)-(x2,y2) が長方形(まわりに pad の余白)を通るか */
 export function segHitsRect(x1: number, y1: number, x2: number, y2: number, r: Rect, pad = 4): boolean {
   const L = r.x - pad, R = r.x + r.w + pad, T = r.y - pad, B = r.y + r.h + pad;

@@ -71,6 +71,9 @@ input, textarea { font: inherit; color: inherit; }
 .tb-left, .tb-right { display: flex; align-items: center; gap: 2px; flex: 1; }
 .tb-right { justify-content: flex-end; gap: 6px; }
 .tb-center { flex: 2; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 2px; }
+.day-nav { display: inline-flex; gap: 1px; flex: none; margin-left: 6px; padding-left: 5px; border-left: 1px solid var(--line); }
+.day-nav[hidden] { display: none; }
+.day-step { min-width: 26px; padding: 0 4px; }
 .title-edit { opacity: 0.55; }
 .title-edit svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; }
 .tb-center:hover .title-edit, .title-edit:focus-visible { opacity: 1; }
@@ -151,6 +154,8 @@ input, textarea { font: inherit; color: inherit; }
 .marker { fill: var(--edge); }
 /* 線の文字(2026-11-24 統合仕様 6): 文章と同じ大きさ・不透明な薄い灰色の背景・枠なし */
 .edgelabel { fill: var(--fg); font-size: 15px; cursor: grab; }
+.edge-label-leader { stroke: var(--edge); stroke-width: 1; pointer-events: none; }
+.edge.selected .edge-label-leader, .edge.hl .edge-label-leader { stroke: var(--accent); }
 .elabel-bg { fill: var(--label-bg); cursor: grab; }
 .elabel.selected .elabel-bg { stroke: var(--accent); stroke-width: 1; }
 .edgelabel-input { position: absolute; transform: translate(-50%, -50%); font: inherit; font-size: 15px; text-align: center; padding: 2px 6px; border: 1px solid var(--accent); border-radius: 6px; background: var(--canvas); color: var(--fg); outline: none; pointer-events: auto; z-index: 5; }
