@@ -63,7 +63,20 @@ describe("版の手順(修正23)", () => {
       expect(r.changes.title).toBe("何が変わったか:");
       // 次は 3
       expect(newVersion(v, ROOT_ID, r.group.id).group.title).toBe("数珠3");
-      expect(versionOf("案12")).toEqual({ base: "案", n: 12 });
+      // 末尾が数字の題・日付ボード
+      const f = v.create({ type: "group", title: "修正22", group: ROOT_ID, x: 0, y: 300 }).id;
+      v.create({ type: "text", title: "x", group: f, x: 0, y: 0 });
+      expect(newVersion(v, ROOT_ID, f).group.title).toBe("修正22（版2）");
+      expect(v.get(f)!.title).toBe("修正22（版1）");
+      const d = v.create({ type: "group", title: "2026-12-04", group: ROOT_ID, x: 0, y: 600 }).id;
+      v.create({ type: "text", title: "y", group: d, x: 0, y: 0 });
+      const d2 = newVersion(v, ROOT_ID, d).group;
+      expect(d2.title).toBe("2026-12-04");
+      expect(v.get(d)!.title).toBe("2026-12-04（版1）");
+      expect(versionOf(v, d2.id)).toEqual({ base: "2026-12-04", n: 2 });
+      const d3 = newVersion(v, ROOT_ID, d2.id).group;
+      expect(d3.title).toBe("2026-12-04");
+      expect(v.get(d2.id)!.title).toBe("2026-12-04（版2）");
     } finally {
       t.cleanup();
     }
