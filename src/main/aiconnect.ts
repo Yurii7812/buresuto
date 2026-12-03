@@ -113,7 +113,8 @@ export class AiConnect {
       return void res.end();
     }
     const pt = this.phoneToken;
-    if (pt && (url === `/phone/${pt}/send` || url === `/phone/${pt}/updates`)) return void (await this.servePhone(req, res, url.endsWith("/send") ? "send" : "updates", query));
+    if (pt && (url === `/phone/${pt}/send` || url === `/phone/${pt}/updates` || url === `/phone/${pt}/done`))
+      return void (await this.servePhone(req, res, url.endsWith("/send") ? "send" : url.endsWith("/done") ? "done" : "updates", query));
     if (!okPath && !okUpload) {
       res.writeHead(404);
       return void res.end();
@@ -184,9 +185,10 @@ export class AiConnect {
   /**
    * スマホの入口(2026-12-04 修正25): 書き込みを受け取る・返事を返す。スマホは電波があるときにためた分を送る(同じ id は 2 回足さない)。
    * - POST /phone/<鍵>/send  { id, at, text, photo?: base64, photo_name? } → { ok, id }
-   * - GET  /phone/<鍵>/updates?since=<時刻> → { replies: [{ id, dest, reply, at }] }
+   * - GET  /phone/<鍵>/updates?since=<時刻> → { replies: [{ id, dest, reply, at }], tasks: [{ id, text, due?, time?, list }] }
+   * - POST /phone/<鍵>/done { id, done } → { ok }(スマホでタスクを済みにした)
    */
-  private async servePhone(req: IncomingMessage, res: ServerResponse, kind: "send" | "updates", query: string): Promise<void> {
+  private async servePhone(req: IncomingMessage, res: ServerResponse, kind: "send" | "updates" | "done", query: string): Promise<void> {
     const send = (code: number, o: unknown): void => {
       res.writeHead(code, { "content-type": "application/json" });
       res.end(JSON.stringify(o));
@@ -205,7 +207,12 @@ export class AiConnect {
         if (size > MAX_MCP_BODY) return void send(413, { error: "too large" });
         chunks.push(c as Buffer);
       }
-      const m = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { id?: string; at?: string; text?: string; photo?: string; photo_name?: string };
+      const m = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { id?: string; at?: string; text?: string; photo?: string; photo_name?: string; done?: boolean };
+      if (kind === "done") {
+        // スマホでタスクを済みにした(POST /phone/<鍵>/done { id, done })
+        const r = await this.exec("_phone_task_done", { id: m.id, done: m.done !== false });
+        return void send(r.isError ? 400 : 200, r.isError ? { error: r.text } : JSON.parse(r.text));
+      }
       let file: string | undefined;
       if (m.photo) {
         if (!this.upload) return void send(501, { error: "photos are not available" });

@@ -1324,3 +1324,16 @@ body.capturing .canvas-organize { visibility: hidden; }
 .ProseMirror li.task:not(.done) + li.task.done, .cv-body li.task:not(.done) + li.task.done { border-top: 1px dashed var(--line, color-mix(in srgb, var(--fg) 25%, transparent)); margin-top: 6px; padding-top: 6px; }
 .ai-modal .ai-ngrok { margin-top: 14px; padding-top: 10px; border-top: 1px solid color-mix(in srgb, var(--fg) 15%, transparent); }
 .ai-modal .ai-ngrok .share-line { margin-top: 6px; }
+
+/* タスクの画面(2026-12-04 修正25) */
+.tasks-modal { width: min(720px, 92vw); max-height: 86vh; display: flex; flex-direction: column; }
+.task-add { display: flex; gap: 6px; align-items: center; }
+.task-add .task-new { flex: 1; min-width: 0; }
+.task-list { overflow: auto; flex: 1; min-height: 120px; margin: 6px 0; }
+.task-head { font-weight: 600; margin: 12px 0 4px; color: var(--muted); font-size: 13px; }
+.task-row { display: flex; align-items: center; gap: 8px; padding: 4px 2px; border-bottom: 1px solid var(--line); }
+.task-row.done .task-text { text-decoration: line-through; color: var(--muted); }
+.task-text { border: 0; background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer; padding: 2px 0; flex: 1; min-width: 0; }
+.task-text:hover { text-decoration: underline; }
+.task-when { font-variant-numeric: tabular-nums; font-size: 13px; white-space: nowrap; }
+.task-where { max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

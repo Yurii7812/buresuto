@@ -117,4 +117,4 @@ class AlarmReceiver : BroadcastReceiver() {
     }
 }
 class RingStopReceiver : BroadcastReceiver() { override fun onReceive(ctx: Context, intent: Intent) { Alarm.stopRinging(ctx) } }
-class BootReceiver : BroadcastReceiver() { override fun onReceive(ctx: Context, intent: Intent) { clearOldTaskAlarms(ctx); Alarm.schedule(ctx) } }
+class BootReceiver : BroadcastReceiver() { override fun onReceive(ctx: Context, intent: Intent) { clearOldTaskAlarms(ctx); Alarm.schedule(ctx); TaskNotify.reschedule(ctx) } }

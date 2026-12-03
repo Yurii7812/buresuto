@@ -220,3 +220,25 @@ test("修正23: 長い文は 480px で折り返して左寄せ。短い文は 1 
   const titles = await page.evaluate(() => [...(window as any).__app.vault.nodes.values()].filter((n: any) => n.type === "group").map((n: any) => n.title));
   expect(titles).toEqual(expect.arrayContaining(["案1", "案2"]));
 });
+
+test("修正25: タスクの画面。全部のボードのチェックリストを期限で分けて出し、済みにでき、足せる", async () => {
+  await page.evaluate(() => {
+    const { canvas, vault } = (window as any).__app;
+    const g = vault.create({ type: "group", title: "どこかのボード", group: canvas.group, x: 600, y: 600 }).id;
+    const n = vault.create({ type: "note", kind: "check", title: "やること", group: g, x: 0, y: 0 }).id;
+    vault.setBody(n, "- [ ] 遠いボードの用事 📅2020-01-01\n");
+  });
+  await page.locator(".tbtn.tasks-btn").click();
+  await expect(page.locator(".tasks-modal")).toBeVisible();
+  await expect(page.locator(".task-head").first()).toContainText("期限切れ");
+  await expect(page.locator(".task-row", { hasText: "遠いボードの用事" })).toHaveCount(1);
+  await expect(page.locator(".task-row", { hasText: "牛乳" })).toHaveCount(1); // 最初からある「買う物」のチェックリスト
+  await page.locator(".task-new").fill("新しい用事");
+  await page.locator(".task-new").press("Enter");
+  await expect(page.locator(".task-row", { hasText: "新しい用事" })).toHaveCount(1);
+  await page.locator(".task-row", { hasText: "遠いボードの用事" }).locator("input[type=checkbox]").check();
+  await expect(page.locator(".task-row.done", { hasText: "遠いボードの用事" })).toHaveCount(1);
+  // 名前を押すとそのボードへ
+  await page.locator(".task-row", { hasText: "新しい用事" }).locator(".task-text").click();
+  await expect(page.locator(".tasks-modal")).toHaveCount(0);
+});
