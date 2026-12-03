@@ -11,6 +11,7 @@ import { AiConnect, imageExt, normalizeDomain, type AiInfo, type NgrokSettings }
 import { backupInfo, backupNow } from "./backup";
 import { randomBytes } from "node:crypto";
 import * as Phone from "./phone";
+import { updateStatus } from "./update-status";
 import type { BoardState } from "../core/session";
 
 // 試験のときは、利用者の設定・フォルダに触らないよう、環境変数で場所を差し替える
@@ -328,14 +329,14 @@ function registerIpc(): void {
     const phoneToken = c.phoneToken ?? randomBytes(18).toString("base64url");
     await writeConfig({ ...c, aiToken: token, phoneToken, aiConnect: { on: true, outside } });
     ai().phoneToken = phoneToken;
-    return ai().start(token, outside, c.aiNgrok);
+    return startAi(token, outside, c.aiNgrok);
   });
   /** ngrok の鍵とドメインを覚える(null で消す)。つないでいれば、つなぎ直す */
   ipcMain.handle("ai:setNgrok", async (_e, ng: NgrokSettings | null) => {
     const c = await readConfig();
     const v = ng && ng.authtoken.trim() && normalizeDomain(ng.domain) ? { authtoken: ng.authtoken.trim(), domain: normalizeDomain(ng.domain) } : null;
     await writeConfig({ ...c, aiNgrok: v });
-    if (ai().info.on && c.aiToken) return (ai().phoneToken = c.phoneToken ?? null), ai().start(c.aiToken, c.aiConnect?.outside ?? true, v);
+    if (ai().info.on && c.aiToken) return (ai().phoneToken = c.phoneToken ?? null), startAi(c.aiToken, c.aiConnect?.outside ?? true, v);
     return ai().info;
   });
   /** スマホのアプリに入れる受け口の URL(外の URL があればそれ。2026-12-04 修正25) */
@@ -543,6 +544,23 @@ function share(): ShareServer {
   return (shareServer ??= new ShareServer(path.join(app.getPath("userData"), "bin"), path.join(__dirname, "../web")));
 }
 
+async function startAi(token: string, outside: boolean, ngrok?: NgrokSettings | null): Promise<AiInfo> {
+  if (outside && ngrok && !process.env.BURESUTO_TEST) {
+    const gatewayUnit = path.join(app.getPath("home"), ".config/systemd/user/default.target.wants/buresuto-gateway.path");
+    const gatewayUrl = `https://${normalizeDomain(ngrok.domain)}`;
+    // 初回更新では、本体とゲートウェイの起動順にかかわらず、トンネルはゲートウェイが開く。
+    if (process.platform === "linux" && existsSync(gatewayUnit))
+      return ai().start(token, false, undefined, gatewayUrl);
+    try {
+      const pid = Number(await fs.readFile(path.join(app.getPath("userData"), "gateway.pid"), "utf8"));
+      if (!Number.isInteger(pid) || pid <= 1) throw new Error();
+      process.kill(pid, 0);
+      return ai().start(token, false, undefined, gatewayUrl);
+    } catch { /* 本体側で接続する */ }
+  }
+  return ai().start(token, outside, ngrok);
+}
+
 let aiServer: AiConnect | null = null;
 const aiWaiting = new Map<number, (r: { text: string; isError?: boolean }) => void>();
 let aiSeq = 0;
@@ -550,8 +568,9 @@ function ai(): AiConnect {
   return (aiServer ??= new AiConnect(
     path.join(app.getPath("userData"), "bin"),
     app.getVersion(),
-    (name, args) =>
-      new Promise((ok) => {
+    (name, args) => name === "update_status"
+      ? updateStatus(app.getPath("home"), app.getVersion())
+      : new Promise((ok) => {
         if (!win || win.isDestroyed()) return ok({ text: "BURESUTO の窓が開いていません", isError: true });
         const id = ++aiSeq;
         const t = setTimeout(() => (aiWaiting.delete(id), ok({ text: "BURESUTO did not answer in time", isError: true })), 90000);

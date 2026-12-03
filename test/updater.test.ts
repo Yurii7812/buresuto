@@ -79,6 +79,7 @@ function world(opt: { current?: string; rel?: Record<string, unknown>; checks?: 
       if (cmd === "git" && args[0] === "clone") {
         const to = args[args.length - 1];
         dirs.add(to);
+        dirs.add(to + "/.git");
         files.set(to + "/package.json", JSON.stringify({ version: String(args[args.indexOf("--branch") + 1]).replace(/^v/, "") }));
         files.set(to + "/package-lock.json", "lock-A");
         return { code: 0, out: "" };
@@ -129,6 +130,7 @@ describe("更新の流れ", () => {
     const r = await update(w.d, cfg, {});
     expect(r.last).toMatchObject({ kind: "updated", from: "0.3.0", to: "v0.3.1" });
     expect(JSON.parse(w.files.get("/r/src/package.json")!).version).toBe("0.3.1");
+    expect(w.dirs.has("/r/src/.git")).toBe(false);
     expect(w.dirs.has("/r/src-old")).toBe(false); // 確かめられたので、前の版は消す
     expect(w.log.some((l) => l.includes("sh: git clone --depth 1 --branch v0.3.1"))).toBe(true);
     expect(w.log.some((l) => l.includes("sh: npx vitest run"))).toBe(true);

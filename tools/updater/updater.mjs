@@ -258,6 +258,8 @@ export async function update(d, cfg, opts = {}) {
     }
     d.writeText(prepared, dec.sha);
   }
+  // 次の更新で、検証済みの配布用コピーを開発用チェックアウトと誤認しないようにする。
+  d.rm(path.join(p.next, ".git"));
 
   // 2. 手が止まるのを待つ(編集中に突然、立ち上がり直さない)
   const started = d.now();

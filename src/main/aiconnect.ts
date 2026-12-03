@@ -26,9 +26,11 @@ export interface AiInfo {
 }
 
 export const AI_PORT = 47731;
+export const GATEWAY_PORT = 47732;
 /** MCP の 1 回の要求の大きさ(画像を base64 で渡すので大きめ)と、画像 1 枚の大きさ */
 const MAX_MCP_BODY = 24 * 1024 * 1024;
 export const MAX_IMAGE = 15 * 1024 * 1024;
+export interface PhoneMessage { id?: string; at?: string; text?: string; photo?: string; photo_name?: string; done?: boolean }
 
 /** 中身が画像なら、その拡張子(.png など)。違えば null(見た目だけでなく、先頭のバイトで見る) */
 export function imageExt(b: Uint8Array): string | null {
@@ -56,12 +58,16 @@ export class AiConnect {
     private onInfo: (i: AiInfo) => void,
     /** 画像のアップロード(POST /upload/<鍵>)で受け取った画像を保管フォルダに置く。置いた場所(assets/…)を返す */
     private upload?: (name: string, data: Uint8Array) => Promise<string>,
+    private gateway?: {
+      mcp: (body: unknown) => Promise<{ status: number; text: string } | null>;
+      phoneSend: (body: PhoneMessage) => Promise<{ status: number; text: string }>;
+    },
   ) {}
 
   /** スマホの入口の鍵(AI の鍵とは別。漏れても保管フォルダ全体は触れない。2026-12-04 修正25) */
   phoneToken: string | null = null;
 
-  async start(token: string, outside: boolean, ngrok?: NgrokSettings | null): Promise<AiInfo> {
+  async start(token: string, outside: boolean, ngrok?: NgrokSettings | null, externalUrl?: string): Promise<AiInfo> {
     await this.stop();
     const http = createServer((req, res) => void this.serve(req, res, token));
     const listen = (port: number) =>
@@ -71,12 +77,13 @@ export class AiConnect {
       });
     let port: number;
     try {
-      port = await listen(process.env.BURESUTO_AI_PORT ? Number(process.env.BURESUTO_AI_PORT) : process.env.BURESUTO_TEST ? 0 : AI_PORT);
+      port = await listen(this.gateway ? GATEWAY_PORT : process.env.BURESUTO_AI_PORT ? Number(process.env.BURESUTO_AI_PORT) : process.env.BURESUTO_TEST ? 0 : AI_PORT);
     } catch {
+      if (this.gateway) throw new Error("BURESUTO のゲートウェイ用ポートが使用中です");
       port = await listen(0); // 使われていれば、空いている所
     }
     this.http = http;
-    this.info = { on: true, local: `http://127.0.0.1:${port}/mcp/${token}`, public: null, starting: outside };
+    this.info = { on: true, local: `http://127.0.0.1:${port}/mcp/${token}`, public: externalUrl ? `${externalUrl}/mcp/${token}` : null, starting: outside, ...(externalUrl ? { fixed: true } : {}) };
     this.onInfo(this.info);
     if (outside) {
       try {
@@ -145,6 +152,11 @@ export class AiConnect {
       res.writeHead(400, { "content-type": "application/json" });
       return void res.end(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }));
     }
+    const upstream = await this.gateway?.mcp(body);
+    if (upstream) {
+      res.writeHead(upstream.status, { "content-type": "application/json" });
+      return void res.end(upstream.text);
+    }
     const out = await handleMcp(body, this.exec, this.version);
     if (out === null) {
       res.writeHead(202);
@@ -207,11 +219,15 @@ export class AiConnect {
         if (size > MAX_MCP_BODY) return void send(413, { error: "too large" });
         chunks.push(c as Buffer);
       }
-      const m = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { id?: string; at?: string; text?: string; photo?: string; photo_name?: string; done?: boolean };
+      const m = JSON.parse(Buffer.concat(chunks).toString("utf8")) as PhoneMessage;
       if (kind === "done") {
         // スマホでタスクを済みにした(POST /phone/<鍵>/done { id, done })
         const r = await this.exec("_phone_task_done", { id: m.id, done: m.done !== false });
         return void send(r.isError ? 400 : 200, r.isError ? { error: r.text } : JSON.parse(r.text));
+      }
+      if (this.gateway) {
+        const result = await this.gateway.phoneSend(m);
+        return void send(result.status, JSON.parse(result.text));
       }
       let file: string | undefined;
       if (m.photo) {

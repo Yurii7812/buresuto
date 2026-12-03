@@ -146,13 +146,15 @@ main{flex:1;min-height:0;display:flex;flex-direction:column;position:relative}
 #chat-old{padding:6px 10px 0}
 .chatstate{font-size:12px;color:var(--sub);padding:4px 14px 0}
 /* PC のタスク(修正25 の 3 段目)。チャットの上に畳んで出す */
-#chat-tasks{margin:6px 10px 0;border:1px solid var(--line);border-radius:12px;padding:2px 10px}
-#chat-tasks summary{font-size:14px;padding:6px 0;cursor:pointer}
-#chat-tasks label{display:flex;gap:8px;align-items:center;padding:6px 0;border-top:1px solid var(--line);font-size:15px}
-#chat-tasks label input{width:20px;height:20px;flex:none}
-#chat-tasks .tt{flex:1;min-width:0}
-#chat-tasks .tw{flex:none;font-size:12px;color:var(--sub);font-variant-numeric:tabular-nums}
-#chat-tasks .late .tw{color:#c33}
+#pinned{margin:6px 10px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;display:flex;gap:8px;align-items:center}
+#pinned[hidden]{display:none}#pinned-text{flex:1;white-space:pre-wrap;overflow-wrap:anywhere;max-height:6em;overflow:auto}
+.pin-msg{background:none;border:0;font-size:15px;padding:4px;cursor:pointer}
+.agenda-row{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:center;border-bottom:1px solid var(--line);padding:10px;overflow-wrap:anywhere}
+.agenda-row input{width:20px;height:20px}.agenda-row time{color:var(--sub);font-size:12px}
+.calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;text-align:center;padding:8px}
+.calendar-grid button{padding:4px 0;min-height:34px}
+#p-memo .compose,#p-diary .compose,#p-notes .compose,#p-task .compose,.edtools{display:none}
+
 /* ノートの検索（上） */
 .nsearch{flex:none;padding:8px 10px 0}.nsearch input{width:100%;box-sizing:border-box;height:42px;border:1px solid var(--line);border-radius:12px;padding:0 14px;font-size:16px;background:var(--bg);color:var(--fg)}.nsearch input:focus{outline:none;border-color:var(--acc)}
 /* 選んで消す */
@@ -178,11 +180,10 @@ main{flex:1;min-height:0;display:flex;flex-direction:column;position:relative}
 </style>
 </head>
 <body>
-<div class="top"><h1 id="ttl">チャット</h1><button class="ib" id="b-stamp" aria-label="行ごとの時刻を表示・非表示">⏱️</button><button class="ib" id="b-alarm" aria-label="定期の通知（アラーム）">⏰</button><button class="ib" id="b-clear" aria-label="PC に取り込み済みのものを、全部、スマホから消す" title="PC に取り込み済みのものを、全部消す">🗑️</button></div>
+<div class="top"><h1 id="ttl">チャット</h1><button class="ib" id="chat-options" aria-label="設定と過去の記録">⋯</button><button class="ib" id="b-stamp" aria-label="行ごとの時刻を表示・非表示">⏱️</button><button class="ib" id="b-alarm" aria-label="定期の通知（アラーム）">⏰</button><button class="ib" id="b-clear" aria-label="PC に取り込み済みのものを、全部、スマホから消す" title="PC に取り込み済みのものを、全部消す">🗑️</button></div>
 <main>
   <section class="pane on" id="p-chat">
-    <div class="chips" id="chat-old"><button class="chip" id="chat-url">🔗 受け口</button><span style="font-size:12px;color:var(--sub);align-self:center;white-space:nowrap;flex:none">前の記録:</span><button class="chip" data-old="memo">📒 雑記</button><button class="chip" data-old="diary">📔 日記</button><button class="chip" data-old="notes">📝 ノート</button><button class="chip" data-old="task">✅ タスク</button><button class="chip" data-old="files">🖼️ 写真</button></div>
-    <details id="chat-tasks" hidden><summary id="chat-tasks-h"></summary><div id="chat-tasks-b"></div></details>
+    <aside id="pinned" hidden><span id="pinned-text"></span><button class="chip" id="pinned-clear">解除</button></aside>
     <div class="chatstate" id="chat-state"></div>
     <div class="list" id="chat-list"></div>
     <div class="compose"><button class="ib" id="chat-photo" aria-label="写真を送る">📷</button><textarea id="chat-in" rows="1" placeholder="なんでも書く(相談・修正・思いつき・やること)"></textarea><button class="send" id="chat-send" aria-label="送る">⬆️</button></div>
@@ -214,48 +215,14 @@ main{flex:1;min-height:0;display:flex;flex-direction:column;position:relative}
     <textarea class="editor" id="edit-body" placeholder="書き始める" spellcheck="false"></textarea>
     <div class="edtools"><button id="t-arrow" title="ほかのノートへのリンク（->ID）">→ リンク</button><button id="t-n" title="次の (n)">(n)</button><button id="t-hash">#</button><button id="t-list">・</button></div>
   </section>
-  <section class="pane" id="p-paper">
-    <div class="seg"><button class="chip on" data-pm="card">🗂️ ノート</button><button class="chip" data-pm="memo">📓 メモ帳</button><span class="grow"></span><button class="ib" id="b-select" aria-label="選んで消す">☑️</button><button class="ib" id="b-trash" aria-label="ごみ箱">🗑️</button></div>
-    <div id="pc-card" class="pane on" style="display:flex">
-      <button class="bigbtn" id="scan-card">📷 ノートを撮る</button>
-      <div class="chips" id="pfilter"></div>
-      <div id="paper-hint"></div>
-      <div class="grid" id="pgrid"></div>
-    </div>
-    <div id="pc-memo" class="pane" style="display:none">
-      <div class="chips" id="books"></div>
-      <div class="pmrow"><span>次のページ</span><input class="num" type="number" id="pm-next" inputmode="numeric" min="1" step="1"><span class="grow"></span></div>
-      <div class="btnrow"><button class="bigbtn" id="scan-spread">📖 見開きを撮る</button><button class="bigbtn sub" id="scan-page" style="flex:none;width:30%">📄 1 ページ</button></div>
-      <div id="pm-hint"></div>
-      <div class="grid" id="pmgrid"></div>
-    </div>
-  </section>
-  <section class="pane" id="p-name">
-    <div class="datebar" style="padding-bottom:6px"><button class="ib" id="nm-back" aria-label="やめる">◀</button><b id="nm-pos"></b><button class="ib" id="nm-del" aria-label="捨てる（ごみ箱へ）">🗑️</button></div>
-    <div class="nmimg" id="nm-box"><img id="nm-img" alt=""></div>
-    <div class="nmform">
-      <div class="nmid"><input id="nm-id" placeholder="ID（例 2a1）" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="next"></div>
-      <div class="nmmsg" id="nm-msg"></div>
-      <div class="chips" id="nm-sug"></div>
-      <input class="kw" id="nm-kw" placeholder="キーワード（、で区切る。無くてもよい）" autocomplete="off" enterkeyhint="done">
-      <div class="chips" id="nm-kwc"></div>
-      <div class="nmbtns"><button id="nm-skip">飛ばす</button><button id="nm-clear" hidden>名前を外す</button><button class="primary" id="nm-save">保存して次へ</button></div>
-    </div>
-  </section>
-  <section class="pane" id="p-split">
-    <div class="datebar" style="padding-bottom:6px"><button class="ib" id="sp-back" aria-label="やめる">◀</button><b id="sp-pos"></b><button class="ib" id="sp-drop" aria-label="この見開きを捨てる">🗑️</button></div>
-    <div class="splitbox"><div class="splitwrap" id="sp-wrap"><img id="sp-img" alt="" draggable="false"><span class="splitlab" id="sp-la"></span><span class="splitlab" id="sp-lb"></span><div class="splitline" id="sp-line"><i></i></div></div></div>
-    <div class="splitform">
-      <div class="spl-row"><span class="spl-t">折り目</span><button class="ib sm" id="sp-n-minus" aria-label="少し戻す">◀</button><button class="ib sm" id="sp-n-plus" aria-label="少し進める">▶</button><button class="chip" id="sp-auto">自動の位置に戻す</button><span class="grow"></span><span class="spl-help">黄色い線を指で動かせます</span></div>
-      <div class="spl-row"><span class="spl-t">使う</span><button class="chip on" id="sp-ta"></button><button class="chip on" id="sp-tb"></button></div>
-      <div class="spl-row"><span class="spl-t">番号</span><span>📓</span><input id="sp-book" class="sp-in" style="width:64px;text-align:center" autocapitalize="characters" autocomplete="off"><span>p.</span><button class="ib sm" id="sp-dec" aria-label="1 つ戻す">−</button><input id="sp-start" class="sp-in" type="number" inputmode="numeric" min="1" style="width:70px;text-align:center"><button class="ib sm" id="sp-inc" aria-label="1 つ進める">＋</button></div>
-      <div class="spl-row"><button class="chip" id="sp-rep" hidden></button></div>
-      <div class="nmmsg" id="sp-msg"></div>
-      <div class="nmbtns"><button class="primary" id="sp-save">分けて保存する</button></div>
-    </div>
+  <section class="pane" id="p-pc-tasks"><div class="list" id="pc-tasks-list"></div></section>
+  <section class="pane" id="p-plan"><div class="list" id="plan-list"></div></section>
+  <section class="pane" id="p-calendar">
+    <div class="datebar"><button class="ib" id="cal-prev" aria-label="前の月">◀</button><b id="cal-month"></b><button class="ib" id="cal-next" aria-label="次の月">▶</button></div>
+    <div class="calendar-grid" id="cal-days"></div>
+    <div class="list" id="cal-list"></div>
   </section>
   <section class="pane" id="p-files">
-    <div class="recbox" style="padding:14px"><button class="chip on" id="fl-pick" style="font-size:16px;padding:12px 20px">📎 ファイルを選んで PC へ送る</button><div class="recmsg" style="margin-top:8px">写真・PDF・文書など、何でも選べます（いくつでも）。<br>USB で PC につなぐと、PC の「ファイル」の一覧に入ります。</div></div>
     <div id="fl-hint"></div>
     <div class="list" id="fl-list"></div>
   </section>
@@ -273,12 +240,10 @@ main{flex:1;min-height:0;display:flex;flex-direction:column;position:relative}
     <div class="list" id="rec-list"></div>
   </section>
 </main>
-<div class="selbar" id="selbar" hidden><button class="chip" id="sel-all">全部</button><span id="sel-n"></span><span class="grow"></span><button class="chip danger" id="sel-del">🗑️ ごみ箱へ</button><button class="chip" id="sel-x">やめる</button></div>
-<nav class="tabs"><button data-t="chat" class="on"><span>💬</span>チャット</button><button data-t="paper"><span>📷</span>紙</button></nav>
+<nav class="tabs"><button data-t="chat" class="on"><span>💬</span>チャット</button><button data-t="pc-tasks"><span>✓</span>タスク</button><button data-t="plan"><span>☷</span>予定</button><button data-t="calendar"><span>▦</span>カレンダー</button></nav>
 <div class="sheet" id="sheet" hidden><div class="bar"><input id="sheet-q" placeholder="🔎 リンクするノートを探す（ID・題）" autocomplete="off"><button class="ib" id="sheet-x" aria-label="やめる">✖️</button></div><div class="help">押すと、<b>->ID</b> が入ります</div><div class="res" id="sheet-res"></div></div>
 <div class="sheet act" id="act" hidden><div class="ah" id="act-h"></div><div id="act-b"></div><button class="ai" id="act-x">やめる</button></div>
 <div class="sheet" id="trashsheet" hidden><div class="bar"><b style="flex:1;font-size:16px;line-height:44px">🗑️ ごみ箱（スマホ）</b><button class="chip" id="trash-empty">空にする</button><button class="ib" id="trash-x" aria-label="閉じる">✖️</button></div><div class="help">消した写真・録音です。「戻す」で元に戻せます。</div><div class="res" id="trash-res"></div></div>
-<div class="viewer" id="viewer" hidden><div class="vimg"><img id="v-img" alt=""></div><div class="vbar"><button class="ib" id="v-x" aria-label="閉じる">◀</button><span>メモ帳</span><input id="v-book" autocapitalize="characters"><span>ページ</span><input id="v-page" type="number" inputmode="numeric"><span class="grow"></span><button class="ib" id="v-re" aria-label="撮り直す">📷</button><button class="ib" id="v-del" aria-label="捨てる">🗑️</button><button class="chip on" id="v-ok">保存</button></div></div>
 <div class="sheet" id="fmtsheet" hidden style="top:auto;border-radius:18px 18px 0 0;max-height:86vh;overflow:auto;padding-bottom:max(12px,env(safe-area-inset-bottom))">
   <div class="bar" style="padding-bottom:0"><b style="flex:1;font-size:16px;line-height:44px">⏱️ 時刻の見せ方</b><button class="ib" id="fmt-x" aria-label="閉じる">✖️</button></div>
   <div class="help" style="padding:4px 14px 8px">保存は、いつも「年月日 時:分:秒」です。ここでは、見せ方だけを変えます（PC と同じ選び方）。</div>
@@ -296,12 +261,13 @@ main{flex:1;min-height:0;display:flex;flex-direction:column;position:relative}
   </div>
 </div>
 <div class="sheet" id="alarmsheet" hidden style="top:auto;border-radius:18px 18px 0 0;padding-bottom:max(12px,env(safe-area-inset-bottom))">
-  <div class="bar" style="padding-bottom:0"><b style="flex:1;font-size:16px;line-height:44px">⏰ 定期の通知（今まで何してた？）</b><button class="ib" id="alarm-x" aria-label="閉じる">✖️</button></div>
-  <div class="help" style="padding:4px 14px 8px">時間になると通知が出ます。押すと、今日の雑記の入力が開きます。</div>
-  <label class="row"><input type="checkbox" id="al-on"><span class="t">通知を使う</span></label>
+  <div class="bar" style="padding-bottom:0"><b style="flex:1;font-size:16px;line-height:44px">⏰ チェックイン（今何してる？）</b><button class="ib" id="alarm-x" aria-label="閉じる">✖️</button></div>
+  <div class="help" style="padding:4px 14px 8px">通知をタップすると、チャットの入力が開きます。</div>
+  <label class="row"><input type="checkbox" id="al-on"><span class="t">チェックインを使う</span></label>
   <div class="row"><span class="t">間隔</span><input class="num" type="number" id="al-min" inputmode="numeric" min="1" max="1440" step="1"><span>分ごと</span></div>
   <div class="row"><span class="t">時間帯</span><input class="num" type="number" id="al-from" inputmode="numeric" min="0" max="24" step="1"><span>時 〜</span><input class="num" type="number" id="al-to" inputmode="numeric" min="0" max="24" step="1"><span>時</span></div>
-  <div class="row"><span class="t">音を鳴らし続ける（0 は 1 回だけ）</span><input class="num" type="number" id="al-ring" inputmode="numeric" min="0" max="600" step="1"><span>秒</span></div>
+  <label class="row"><span class="t">鳴らし方</span><select id="al-mode"><option value="notice">通知</option><option value="alarm">アラーム</option></select></label>
+  <div class="row" id="al-ring-row"><span class="t">音を鳴らし続ける（0 は 1 回だけ）</span><input class="num" type="number" id="al-ring" inputmode="numeric" min="0" max="600" step="1"><span>秒</span></div>
   <div class="row" id="al-warn" hidden><span class="t" style="white-space:normal;color:var(--red)">通知が許可されていません</span><button class="chip" id="al-notif">許可する</button></div>
   <div class="row" id="al-exact" hidden><span class="t" style="white-space:normal;color:var(--sub)">時刻ぴったりに鳴らすには、「アラームの許可」が要ります</span><button class="chip" id="al-exactbtn">許可する</button></div>
   <div class="help" id="al-next" style="padding:6px 14px 0"></div>
@@ -354,6 +320,7 @@ const bookNo = s => { let n = 0; for (const c of String(s)) n = n * 26 + (c.char
 const bookOf = n => { let s = ''; while (n > 0) { const r = (n - 1) % 26; s = String.fromCharCode(65 + r) + s; n = Math.floor((n - 1) / 26); } return s; };
 const isBook = s => /^[A-Z]+$/.test(String(s || ''));
 
+const jget = (k, d) => { try { const v = JSON.parse(Native.pref(k) || 'null'); return v == null ? d : v; } catch { return d; } };
 // ---- 状態: 受信箱のファイルを全部読む
 let items = [], imported = new Set(), kindsPc = [], showStamp = Native.pref('stamp') !== '0';
 const META = /^(imported|kinds|notes|pmemo|tasks_done)\.json$/;   // 前の版が置いたものも、読まない
@@ -426,12 +393,12 @@ $('#fmt-x').onclick = () => { $('#fmtsheet').hidden = true; };
 // ---- タブ
 const days = { memo: today(), diary: today(), task: today() };
 let tab = 'chat', kind = Native.pref('kind') || '日記', editing = null;
-const TITLES = { chat: 'チャット', memo: '雑記（前の記録）', diary: '日記', notes: 'ノート', paper: '紙', edit: 'ノート', name: '紙に名前を付ける', split: '見開きを分ける', rec: '録音', files: '写真・ファイル', task: 'タスク' };
-const FULL = new Set(['edit', 'name', 'split']);   // 下のタブを隠す画面
+const TITLES = { chat: 'チャット', memo: '雑記（前の記録）', diary: '日記', notes: 'ノート', edit: 'ノート', rec: '録音', files: '写真・ファイル', task: '過去のタスク', 'pc-tasks': 'タスク', plan: '今日の予定', calendar: 'カレンダー' };
+const FULL = new Set(['edit']);   // 下のタブを隠す画面
 function show(t) {
   if (tab !== t && Object.hasOwn(days, t)) days[t] = today();
   tab = t; $$('.pane').forEach(p => { if (p.parentElement.tagName === 'MAIN') p.classList.toggle('on', p.id === 'p-' + t); });
-  const tb = t === 'edit' || t === 'name' || t === 'split' || t === 'paper' ? 'paper' : 'chat';   // 前の記録の画面は、チャットのタブの中
+  const tb = ['pc-tasks', 'plan', 'calendar'].includes(t) ? t : 'chat';
   $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === tb));
   $('.tabs').style.display = FULL.has(t) ? 'none' : ''; $('#ttl').textContent = TITLES[t];
   $('#b-stamp').style.visibility = t === 'memo' || t === 'diary' ? '' : 'hidden';
@@ -463,9 +430,7 @@ function draw() {
   else if (tab === 'memo') drawMemo();
   else if (tab === 'diary') drawDiary();
   else if (tab === 'notes') drawNotes();
-  else if (tab === 'paper') drawPaper();
-  else if (tab === 'name') drawName();
-  else if (tab === 'split') drawSplit();
+  else if (['pc-tasks', 'plan', 'calendar'].includes(tab)) drawAgenda();
   else if (tab === 'rec') drawRec();
   else if (tab === 'files') drawFiles();
   else if (tab === 'task') drawTask();
@@ -586,12 +551,13 @@ async function chatFlush() {
   const url = chatUrl(); if (!url || chatBusy) return;
   chatBusy = true; chatErr = '';
   try {
-    for (const it of chatMsgs().filter(i => !isChatSent(i))) {
-      const d = it.d, body = { id: d.id, at: d.at, text: d.text || '' };
-      if (d.photo) { body.photo = Native.readB64 ? Native.readB64(d.photo) : ''; body.photo_name = d.photo; }
-      const r = await http('POST', url + '/send', JSON.stringify(body));
-      if (r.code !== 200) { chatErr = r.code ? `PC が受け取れませんでした(${r.code})` : 'つながっていません。あとで送ります'; break; }
-      const s = chatSent(); s.add(d.id); Native.setPref('chatSent', JSON.stringify([...s]));
+    if (typeof Native.sendChatPending === 'function') {
+      const code = await new Promise(ok => {
+        const id = ++httpSeq;
+        httpWait.set(id, r => ok(r.code));
+        Native.sendChatPending(id);
+      });
+      if (code !== 200) chatErr = code ? `PC が受け取れませんでした（${code}）` : 'つながっていません。あとで送ります';
     }
     // スマホで済みにしたタスク(送れなかった分も)
     for (const id of jget('taskDonePending', [])) {
@@ -608,7 +574,7 @@ async function chatFlush() {
       if (Array.isArray(tasks)) { Native.setPref('pcTasks', JSON.stringify(tasks)); scheduleTaskAlarms(tasks); }
     }
   } catch (e) { chatErr = String(e && e.message || e); }
-  chatBusy = false; if (tab === 'chat') drawChat();
+  finally { chatBusy = false; if (['chat', 'pc-tasks', 'plan', 'calendar'].includes(tab)) draw(); }
 }
 // 時刻のあるタスクは、その時刻に普通の通知(アプリの側で予約。前の予約は置き換える)
 function scheduleTaskAlarms(tasks) {
@@ -617,34 +583,88 @@ function scheduleTaskAlarms(tasks) {
   const list = tasks.filter(t => t.due && t.time && !pend.has(t.id)).map(t => ({ id: t.id, text: t.text, at: new Date(t.due + 'T' + t.time + ':00').getTime() }));
   Native.taskAlarms(JSON.stringify(list));
 }
-function drawTasks() {
-  const pend = new Set(jget('taskDonePending', [])), tasks = jget('pcTasks', []).filter(t => !pend.has(t.id)), now = today();
-  const box = $('#chat-tasks'); box.hidden = !tasks.length && !pend.size;
-  $('#chat-tasks-h').textContent = `✅ タスク ${tasks.length}` + (tasks.filter(t => t.due && t.due <= now).length ? `(今日まで ${tasks.filter(t => t.due && t.due <= now).length})` : '');
-  $('#chat-tasks-b').innerHTML = tasks.map(t => `<label class="${t.due && t.due < now ? 'late' : ''}"><input type="checkbox" data-task="${esc(t.id)}"><span class="tt">${esc(t.text)}</span><span class="tw">${t.due ? esc(t.due.slice(5) + (t.time ? ' ' + t.time : '')) : ''}</span></label>`).join('');
+const agendaTasks = () => {
+  const pending = new Set(jget('taskDonePending', []));
+  return jget('pcTasks', []).filter(t => !pending.has(t.id));
+};
+function taskRows(tasks, empty) {
+  return tasks.length ? tasks.map(t => `<label class="agenda-row"><input type="checkbox" data-task="${esc(t.id)}"><span>${esc(t.text)}</span><time>${esc([t.due, t.time].filter(Boolean).join(' '))}</time></label>`).join('')
+    : `<div class="none">${empty}</div>`;
 }
-$('#chat-tasks-b').addEventListener('change', e => {
-  const id = e.target.dataset && e.target.dataset.task; if (!id) return;
+let calendarDay = today();
+function drawAgenda() {
+  const tasks = agendaTasks();
+  if (tab === 'pc-tasks') {
+    $('#pc-tasks-list').innerHTML = taskRows(tasks, '未完了のタスクはありません');
+    return;
+  }
+  if (tab === 'plan') {
+    $('#plan-list').innerHTML = taskRows(tasks.filter(t => t.due === today()), '今日が期限のタスクはありません');
+    return;
+  }
+  const month = calendarDay.slice(0, 7);
+  const first = new Date(month + '-01T12:00:00');
+  const count = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+  const due = new Set(tasks.map(t => t.due));
+  $('#cal-month').textContent = first.toLocaleDateString('ja-JP', { year: 'numeric', month: 'long' });
+  const weekdays = [...'日月火水木金土'].map(day => `<span>${day}</span>`).join('');
+  const blanks = '<span></span>'.repeat(first.getDay());
+  const buttons = Array.from({ length: count }, (_, i) => {
+    const day = month + '-' + pad(i + 1);
+    return `<button class="chip${day === calendarDay ? ' on' : ''}" data-calendar="${day}" aria-pressed="${day === calendarDay}">${i + 1}${due.has(day) ? ' •' : ''}</button>`;
+  });
+  $('#cal-days').innerHTML = weekdays + blanks + buttons.join('');
+  $('#cal-list').innerHTML = taskRows(tasks.filter(t => t.due === calendarDay), 'この日が期限のタスクはありません');
+}
+function calendarMonth(delta) {
+  const date = new Date(calendarDay.slice(0, 7) + '-01T12:00:00');
+  date.setMonth(date.getMonth() + delta);
+  calendarDay = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-01`;
+  drawAgenda();
+}
+$('#cal-prev').onclick = () => calendarMonth(-1);
+$('#cal-next').onclick = () => calendarMonth(1);
+$('#cal-days').onclick = e => {
+  const day = e.target.closest('[data-calendar]')?.dataset.calendar;
+  if (day) { calendarDay = day; drawAgenda(); }
+};
+for (const list of ['#pc-tasks-list', '#plan-list', '#cal-list']) $(list).addEventListener('change', e => {
+  const id = e.target.dataset.task;
+  if (!id) return;
   Native.setPref('taskDonePending', JSON.stringify([...new Set([...jget('taskDonePending', []), id])]));
-  toast('✅ 済み(PC へ送ります)'); drawTasks(); chatFlush();
+  toast('済みにしました。PC へ送ります');
+  drawAgenda();
+  chatFlush();
 });
+$('#chat-list').onclick = e => {
+  const id = e.target.closest('[data-pin]')?.dataset.pin;
+  const message = id && chatMsgs().find(it => it.d.id === id);
+  if (message) { Native.setPref('pinnedText', message.d.text); drawPin(); }
+};
+$('#pinned-clear').onclick = () => { Native.setPref('pinnedText', ''); drawPin(); };
+function drawPin() {
+  const text = Native.pref('pinnedText');
+  $('#pinned-text').textContent = text;
+  $('#pinned').hidden = !text;
+}
 function drawChat() {
-  drawTasks();
+  drawPin();
   const arr = chatMsgs(), rep = chatReplies(), unsent = arr.filter(i => !isChatSent(i)).length;
-  $('#chat-state').textContent = !chatUrl() ? '🔗 受け口がまだです。PC の BURESUTO の「AI につなぐ」にある「スマホの受け口」を、上の 🔗 に貼ってください' : chatErr ? chatErr : unsent ? `未送信 ${unsent} 件` : '';
+  $('#chat-state').textContent = !chatUrl() ? '🔗 受け口がまだです。PC の BURESUTO の「AI につなぐ」にある「スマホの受け口」を、上の メニューの「受け口を設定」に貼ってください' : chatErr ? chatErr : unsent ? `未送信 ${unsent} 件` : '';
   const box = $('#chat-list');
   box.innerHTML = arr.length ? arr.map(it => {
     const d = it.d, r = rep[d.id], img = d.photo ? Native.url(d.photo) : '';
-    return `<div class="entry" data-n="${esc(it.name)}">${showStamp ? `<time>${esc(showAt(d.at))}</time>` : ''}<div class="bb">${img ? `<img src="${esc(img)}" alt="">` : ''}${d.text ? `<div class="t">${esc(d.text)}</div>` : ''}<span class="st ${isChatSent(it) ? 'sent' : ''}">${isChatSent(it) ? '✔ PC' : '未送信'}</span></div></div>` + (r ? `<div class="reply"><b>→ ${esc(r.dest)}</b>${r.reply ? '　' + esc(r.reply) : ''}</div>` : '');
+    return `<div class="entry" data-n="${esc(it.name)}">${showStamp ? `<time>${esc(showAt(d.at))}</time>` : ''}<div class="bb">${img ? `<img src="${esc(img)}" alt="">` : ''}${d.text ? `<div class="t">${esc(d.text)}</div><button class="pin-msg" data-pin="${esc(d.id)}" aria-label="この文章をピン留め">📌</button>` : ''}<span class="st ${isChatSent(it) ? 'sent' : ''}">${isChatSent(it) ? '✔ PC' : '未送信'}</span></div></div>` + (r ? `<div class="reply"><b>→ ${esc(r.dest)}</b>${r.reply ? '　' + esc(r.reply) : ''}</div>` : '');
   }).join('') : '<div class="none">なんでも書いて送ってください。相談・修正・思いつき・やることも、全部ここ。<br>分けるのは PC の AI です。</div>';
   box.scrollTop = box.scrollHeight;
 }
 function sendChat(text, photo) {
   const id = 'c' + rid();
-  save('chat-' + id + '.json', { type: 'chat', id, at: nowAt(), text, ...(photo ? { photo } : {}) });
+  if (!save('chat-' + id + '.json', { type: 'chat', id, at: nowAt(), text, ...(photo ? { photo } : {}) })) { toast('チャットを保存できませんでした'); return false; }
   load(); drawChat(); chatFlush();
+  return true;
 }
-$('#chat-send').onclick = () => { const el = $('#chat-in'), t = el.value.replace(/\s+$/, ''); if (!t.trim()) return; el.value = ''; el.style.height = ''; sendChat(t); el.focus(); };
+$('#chat-send').onclick = () => { const el = $('#chat-in'), t = el.value.replace(/\s+$/, ''); if (!t.trim() || !sendChat(t)) return; el.value = ''; el.style.height = ''; el.focus(); };
 $('#chat-in').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !coarse) { e.preventDefault(); $('#chat-send').onclick(); } });
 $('#chat-photo').onclick = () => $('#chat-file').click();
 $('#chat-file').addEventListener('change', async e => {
@@ -652,11 +672,15 @@ $('#chat-file').addEventListener('change', async e => {
   const b64 = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(String(fr.result).split(',')[1]); fr.readAsDataURL(f); });
   const name = 'chatimg-' + rid() + (/png$/i.test(f.type) ? '.png' : '.jpg');
   if (!Native.writeB64(name, b64)) return toast('写真を置けませんでした');
-  const el = $('#chat-in'), t = el.value.trim(); el.value = '';
-  sendChat(t, name);
+  const el = $('#chat-in');
+  if (sendChat(el.value.trim(), name)) { el.value = ''; el.style.height = ''; } else Native.remove(name);
 });
-$$('#chat-old [data-old]').forEach(b => b.onclick = () => show(b.dataset.old));
-$('#chat-url').onclick = () => { const v = (prompt('PC の「スマホの受け口」の URL を貼ってください', chatUrl()) || '').trim(); if (v && !/^https:[/][/]/.test(v)) return toast('https:// で始まる URL を貼ってください'); if (v) { Native.setPref('phoneUrl', v); chatErr = ''; chatFlush(); drawChat(); } };
+$('#chat-options').onclick = () => actions('設定と過去の記録', [
+  ['受け口を設定', setChatUrl],
+  ...[['雑記', 'memo'], ['日記', 'diary'], ['ノート', 'notes'], ['過去のタスク', 'task'], ['写真・ファイル', 'files']].map(([label, pane]) => [label, () => show(pane)]),
+  ['ごみ箱', () => { drawTrash(); $('#trashsheet').hidden = false; }],
+]);
+function setChatUrl() { const v = (prompt('PC の「スマホの受け口」の URL を貼ってください', chatUrl()) || '').trim(); if (v && !/^https:[/][/]/.test(v)) return toast('https:// で始まる URL を貼ってください'); if (v) { Native.setPref('phoneUrl', v); chatErr = ''; chatFlush(); drawChat(); } };
 setInterval(() => { if (!document.hidden) chatFlush(); }, 60000);
 window.addEventListener('online', () => chatFlush());
 
@@ -665,7 +689,7 @@ window.addEventListener('online', () => chatFlush());
 const chatItems = (type, day, k) => items.filter(i => i.d.type === type && (type === 'memo' ? String(i.d.at).slice(0, 10) === day : (i.d.kind || '日記') === k && i.d.date === day)).sort((a, b) => (a.d.at || '').localeCompare(b.d.at || '') || a.name.localeCompare(b.name));
 function chatList(sel, hintSel, arr) {
   const box = $(sel);
-  box.innerHTML = arr.length ? arr.map(it => `<div class="entry" data-n="${esc(it.name)}">${showStamp ? `<time>${esc(showAt(it.d.at))}</time>` : ''}<div class="bb"><div class="t">${esc(it.d.text)}</div><span class="st ${isSent(it) ? 'sent' : ''}">${isSent(it) ? '✔ PC' : '未送信'}</span></div></div>`).join('') : '<div class="none">まだありません。下の欄に書くと、時刻つきで並びます。<br>吹き出しを長押しすると、メンションできます。</div>';
+  box.innerHTML = arr.length ? arr.map(it => `<div class="entry" data-n="${esc(it.name)}">${showStamp ? `<time>${esc(showAt(it.d.at))}</time>` : ''}<div class="bb"><div class="t">${esc(it.d.text)}</div><span class="st ${isSent(it) ? 'sent' : ''}">${isSent(it) ? '✔ PC' : '未送信'}</span></div></div>`).join('') : '<div class="none">この日の記録はありません。</div>';
   $(hintSel).innerHTML = hintFor(arr.map(x => x.name), 'chat'); box.scrollTop = box.scrollHeight;
 }
 function drawMemo() {
@@ -674,7 +698,7 @@ function drawMemo() {
 }
 function drawDiary() {
   const used = [...new Set(items.filter(i => i.d.type === 'diary').map(i => i.d.kind))], kinds = ['日記', ...new Set([...kindsPc.filter(k => k !== '日記' && k !== 'メモ帳'), ...used.filter(k => k && k !== '日記')])];
-  $('#kinds').innerHTML = kinds.map(k => `<button class="chip${k === kind ? ' on' : ''}" data-kind="${esc(k)}">${k === '日記' ? '📔 ' : ''}${esc(k)}</button>`).join('') + '<button class="chip" id="kind-add">＋</button>';
+  $('#kinds').innerHTML = kinds.map(k => `<button class="chip${k === kind ? ' on' : ''}" data-kind="${esc(k)}">${k === '日記' ? '📔 ' : ''}${esc(k)}</button>`).join('');
   drawDate('diary');
   chatList('#diary-list', '#diary-hint', chatItems('diary', days.diary, kind));
 }
@@ -866,9 +890,8 @@ $('#n-expand').onclick = () => { const body = $('#note-in').value; editing = nul
 let draftMode = null;
 function openEditor(name, initial = '') {
   editing = name ? items.find(i => i.name === name) : null;
-  const ta = $('#edit-body'); ta.value = editing ? editing.d.body : initial; ta.readOnly = !!(editing && isSent(editing));
-  const m = draftMode && draftMode.base;
-  $('#edit-state').textContent = editing && isSent(editing) ? '✔ PC に取り込み済み（ここでは直せません）' : editing ? 'ノートを直す' : m ? `「${String(m.title || '').slice(0, 12)}」${draftMode.rel === 'child' ? 'の子' : 'と並列'}` : '新しいノート（ID なし）';
+  const ta = $('#edit-body'); ta.value = editing ? editing.d.body : initial; ta.readOnly = true;
+  $('#edit-state').textContent = editing && isSent(editing) ? '✔ PC に取り込み済み' : '過去のノート';
   $('#edit-del').hidden = !editing;   // 消すのは、PC に送っていなくても、取り込み済みでもできる（ごみ箱へ。戻せる）
   show('edit'); if (!ta.readOnly) ta.focus();
 }
@@ -887,292 +910,10 @@ $('#t-arrow').onclick = () => { if (!$('#edit-body').readOnly) insertTo($('#edit
 const lineHead = mark => { const ta = $('#edit-body'), at = ta.value.lastIndexOf('\n', ta.selectionStart - 1) + 1; if (!ta.readOnly) { ta.setRangeText(mark, at, at, 'preserve'); ta.dispatchEvent(new Event('input')); ta.focus(); } };
 $('#t-hash').onclick = () => lineHead('# '); $('#t-list').onclick = () => lineHead('- ');
 
-// ==== 紙（ノート・メモ帳）。縁は文書スキャナーで選ぶ ====
-let pmode = Native.pref('pmode') === 'memo' ? 'memo' : 'card', pfilter = Native.pref('pfilter') || 'todo', scanCtx = 'card', rescanOf = null;
-let book = isBook(Native.pref('book')) ? Native.pref('book') : 'A';
-const papers = () => items.filter(i => i.d.type === 'paper').sort((a, b) => a.name.localeCompare(b.name));
-const pmemos = () => items.filter(i => i.d.type === 'pmemo');
-// メモ帳の「最後のページ」は、スマホの中だけで数える（PC の情報は使わない）。スマホから取り込み済みを消しても、続きの番号が続く
-const jget = (k, d) => { try { const v = JSON.parse(Native.pref(k) || 'null'); return v == null ? d : v; } catch { return d; } };
-const bookLastMap = () => jget('bookLast', {});
-const bumpBook = (b, p) => { const m = bookLastMap(); m[b] = Math.max(+m[b] || 0, +p || 0); Native.setPref('bookLast', JSON.stringify(m)); };
-const lastPage = b => Math.max(0, +(bookLastMap()[b] || 0), ...pmemos().filter(i => i.d.book === b).map(i => +i.d.page || 0));
-const nextOverride = () => { const o = jget('pmNext', null); return o && o.book === book ? +o.n || 0 : 0; };
-const nextPage = () => nextOverride() || lastPage(book) + 1;
-const pageTaken = (b, p, self) => pmemos().some(i => i.d.book === b && +i.d.page === p && i.name !== self);
-// 選んで消す（ごみ箱へ。戻せる。PC に取り込み済みのものも、スマホの写真だけ消える）
-let selMode = false, selSet = new Set();
-const visibleNames = () => (pmode === 'card' ? (pfilter === 'todo' ? papers().filter(i => !i.d.name && !isSent(i)) : pfilter === 'named' ? papers().filter(i => i.d.name) : papers()) : pmemos().filter(i => i.d.book === book)).map(i => i.name);
-function setSel(on, first) { selMode = on; selSet = new Set(first ? [first] : []); drawPaper(); }
-function drawSelBar() {
-  const bar = $('#selbar'); bar.hidden = !selMode || tab !== 'paper'; if (bar.hidden) return;
-  $('#sel-n').textContent = selSet.size ? `${selSet.size} 件を選んでいます` : '消すものを押して選びます';
-  $('#sel-del').disabled = !selSet.size; $('#b-select').classList.toggle('on', selMode);
-}
-const thumbHtml = (it, key, label) => `<div class="thumb${selSet.has(it.name) ? ' pick' : ''}" ${key}="${esc(it.name)}"><img loading="lazy" src="${esc(imgUrl(it.d.image))}" alt=""><span class="sel">✓</span><span class="ck">${isSent(it) ? '✔' : ''}</span><div class="tl">${label}</div></div>`;
-function drawPaper() {
-  $$('[data-pm]').forEach(b => b.classList.toggle('on', b.dataset.pm === pmode));
-  $('#pc-card').style.display = pmode === 'card' ? 'flex' : 'none'; $('#pc-memo').style.display = pmode === 'memo' ? 'flex' : 'none';
-  $('#p-paper').classList.toggle('selmode', selMode);
-  if (pmode === 'card') {
-    const all = papers(), todo = all.filter(i => !i.d.name && !isSent(i)), named = all.filter(i => i.d.name);
-    $('#pfilter').innerHTML = [['todo', '名前なし', todo.length], ['named', '名前あり', named.length], ['all', '全部', all.length]].map(([k, l, n]) => `<button class="chip${pfilter === k ? ' on' : ''}" data-pf="${k}">${l}<small>${n}</small></button>`).join('')
-      + (todo.length ? `<button class="chip" id="name-run">✍️ 名前を付ける</button>` : '');
-    const list = pfilter === 'todo' ? todo : pfilter === 'named' ? named : all;
-    $('#pgrid').innerHTML = list.length ? list.map(it => thumbHtml(it, 'data-pn', it.d.name ? `<b>${esc(it.d.name.id)}</b> ${esc((it.d.name.kws || []).join('、'))}` : '名前なし')).join('')
-      : `<div class="none" style="grid-column:1/-1">${pfilter === 'todo' ? '名前を付けていないノートはありません' : 'ノートは、まだありません'}。<br>上の「📷 ノートを撮る」で、縁を自動で選んで撮れます。<br>名前（ID・キーワード）は、あとから付けても、付けなくてもかまいません。</div>`;
-    $('#paper-hint').innerHTML = hintFor(all.map(x => x.name), 'paper');
-  } else {
-    const books = [...new Set([...Object.keys(bookLastMap()), ...pmemos().map(i => i.d.book), book].filter(isBook))].sort((a, b) => bookNo(a) - bookNo(b));
-    const nextBook = bookOf(Math.max(...books.map(bookNo)) + 1);
-    $('#books').innerHTML = books.map(b => `<button class="chip${b === book ? ' on' : ''}" data-book="${b}">📓 ${b}<small>${lastPage(b) ? 'p.' + lastPage(b) + ' まで' : '新しい'}</small></button>`).join('') + `<button class="chip" data-book="${nextBook}">＋ ${nextBook}</button>`;
-    if (document.activeElement !== $('#pm-next')) $('#pm-next').value = String(nextPage());
-    const pages = pmemos().filter(i => i.d.book === book).sort((a, b) => (+a.d.page || 0) - (+b.d.page || 0) || a.name.localeCompare(b.name));
-    $('#pmgrid').innerHTML = pages.length ? pages.map(it => thumbHtml(it, 'data-pmn', `<b>${esc(it.d.book)}-${esc(it.d.page)}</b>`)).join('')
-      : `<div class="none" style="grid-column:1/-1">メモ帳 ${book} の写真は、スマホにはありません。<br>「📖 見開きを撮る」で、見開きを 1 枚撮ると、折り目で左右 2 ページに分けて、番号が続きで付きます。<br>表紙の裏のような白いページは、分ける画面で「使わない」にできます。</div>`;
-    $('#pm-hint').innerHTML = hintFor(pmemos().map(x => x.name), 'pmemo');
-  }
-  drawSelBar();
-}
-$('#p-paper').addEventListener('click', e => {
-  if (holdFired) { holdFired = false; return; }
-  const pm = e.target.closest('[data-pm]'); if (pm) { pmode = pm.dataset.pm; Native.setPref('pmode', pmode); selMode = false; drawPaper(); return; }
-  const pf = e.target.closest('[data-pf]'); if (pf) { pfilter = pf.dataset.pf; Native.setPref('pfilter', pfilter); selMode = false; drawPaper(); return; }
-  const bk = e.target.closest('[data-book]'); if (bk) { book = bk.dataset.book; Native.setPref('book', book); Native.setPref('pmNext', ''); selMode = false; $('#pm-next').value = String(nextPage()); drawPaper(); return; }
-  if (e.target.closest('#b-select')) { setSel(!selMode); return; }
-  if (e.target.id === 'name-run') { startNaming(papers().filter(i => !i.d.name && !isSent(i)).map(i => i.name), 0); return; }
-  const t = e.target.closest('[data-pn],[data-pmn]'); if (!t) return;
-  const nm = t.dataset.pn || t.dataset.pmn;
-  if (selMode) { if (selSet.has(nm)) selSet.delete(nm); else selSet.add(nm); t.classList.toggle('pick', selSet.has(nm)); drawSelBar(); return; }
-  if (t.dataset.pn) { const list = (pfilter === 'todo' ? papers().filter(i => !i.d.name && !isSent(i)) : pfilter === 'named' ? papers().filter(i => i.d.name) : papers()).map(i => i.name); startNaming(list, list.indexOf(nm)); return; }
-  openViewer(nm);
-});
-longPress('.thumb[data-pn],.thumb[data-pmn]', el => { const nm = el.dataset.pn || el.dataset.pmn; if (!selMode) setSel(true, nm); });
-$('#sel-all').onclick = () => { const all = visibleNames(); if (selSet.size === all.length) selSet = new Set(); else selSet = new Set(all); drawPaper(); };
-$('#sel-x').onclick = () => setSel(false);
-$('#sel-del').onclick = () => {
-  const list = items.filter(i => selSet.has(i.name)); if (!list.length) return;
-  const sent = list.filter(isSent).length;
-  if (!confirm(`${list.length} 件を、ごみ箱へ移しますか？（あとで戻せます）${sent ? `\n（うち ${sent} 件は、PC に取り込み済み。スマホの写真だけ消えます）` : ''}`)) return;
-  for (const it of list) trashItem(it);
-  selMode = false; selSet = new Set(); load(); drawPaper(); toast(`🗑️ ${list.length} 件を、ごみ箱へ移しました`);
-};
-$('#pm-next').onchange = () => { const n = parseInt($('#pm-next').value, 10); Native.setPref('pmNext', n > 0 ? JSON.stringify({ book, n }) : ''); };
-const canScan = () => typeof Native.scan === 'function';
-function scan(ctx) {
-  scanCtx = ctx;
-  if (canScan()) { Native.scan(ctx === 'spread' ? 'spread' : 'card'); return; }
-  pickFiles(ctx);   // 文書スキャナーが使えない（ブラウザで試すとき）: 写真を選ぶ
-}
-function pickFiles(ctx) {
-  const f = document.createElement('input'); f.type = 'file'; f.accept = 'image/*'; f.multiple = true;
-  f.onchange = async () => {
-    const out = [];
-    for (const file of f.files) {
-      const b64 = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(String(fr.result).split(',')[1]); fr.readAsDataURL(file); });
-      const n = `${ctx === 'spread' ? 'pmfull' : 'paper'}-${rid()}.jpg`; Native.writeB64(n, b64);
-      out.push(ctx === 'spread' ? { full: n, ratio: 0.5, w: 2, h: 1 } : [n]);
-    }
-    window.onScanned(JSON.stringify(out));
-  };
-  f.click();
-}
-$('#scan-card').onclick = () => scan('card');
-$('#scan-spread').onclick = () => scan('spread');
-$('#scan-page').onclick = () => scan('page');
-window.onScanFail = msg => { toast('文書スキャナーを使えません。写真を選んでください'); void msg; pickFiles(scanCtx); };
-window.onScanned = json => {
-  let groups = []; try { groups = JSON.parse(json) || []; } catch { }
-  if (!groups.length) { rescanOf = null; return; }
-  const at = nowAt();
-  if (scanCtx === 'spread') { startSplit(groups); return; }
-  if (scanCtx === 'card') {
-    for (const g of groups) for (const img of g) save(img.replace(/\.jpg$/, '.json'), { type: 'paper', at, image: img });
-    load(); pfilter = 'todo'; Native.setPref('pfilter', pfilter); drawPaper(); if (navigator.vibrate) navigator.vibrate(20);
-    toast(`📷 ${groups.length} 枚を撮りました。名前は、付けても付けなくてもよい`);
-    return;
-  }
-  // 1 ページ。撮り直しなら、同じ記号・番号の写真を入れ替える（PC へは「置き換え」で渡る）
-  if (rescanOf) {
-    const old = rescanOf; rescanOf = null; const img = groups[0][0];
-    trashItem(old); save(img.replace(/\.jpg$/, '.json'), { type: 'pmemo', at, book: old.d.book, page: old.d.page, image: img, replace: true });
-    load(); drawPaper(); toast(`📓 ${old.d.book}-${old.d.page} を撮り直しました`); return;
-  }
-  let p = nextPage(), n = 0;
-  for (const g of groups) { while (pageTaken(book, p)) p++; save(g[0].replace(/\.jpg$/, '.json'), { type: 'pmemo', at, book, page: p, image: g[0] }); bumpBook(book, p); p++; n++; }
-  Native.setPref('pmNext', ''); load(); $('#pm-next').value = String(nextPage()); drawPaper(); if (navigator.vibrate) navigator.vibrate(20);
-  toast(`📓 メモ帳 ${book}: ${n} ページを足しました（次は p.${nextPage()}）`);
-};
-
-// ---- 見開きを分ける。折り目の位置は、写真から見つけた所に出す（指で動かせる）。表紙の裏などの白いページは「使わない」。番号は、続きから。すでにある番号なら、置き換えるか、番号を変える
-let spQ = [], spI = 0, spNext = 1, spDrag = false;
-const spHoriz = g => g.h > g.w;
-function startSplit(groups) {
-  spQ = groups.filter(g => g && g.full).map(g => ({ ...g, ratio: Math.min(.85, Math.max(.15, +g.ratio || .5)), auto: Math.min(.85, Math.max(.15, +g.ratio || .5)) }));
-  spI = 0; if (!spQ.length) return; spNext = nextPage(); show('split');
-}
-function spNums(g) { let p = g.start; const a = g.useA ? p++ : null, b = g.useB ? p++ : null; return { a, b, after: p }; }
-function spPosLine(g) {
-  const H = spHoriz(g), ln = $('#sp-line'); ln.classList.toggle('h', H);
-  ln.style.left = H ? '0' : g.ratio * 100 + '%'; ln.style.top = H ? g.ratio * 100 + '%' : '0';
-  const la = $('#sp-la'), lb = $('#sp-lb');
-  if (H) { la.style.cssText = `top:6px;left:6px;`; lb.style.cssText = `bottom:6px;left:6px;`; } else { la.style.cssText = `top:6px;left:6px;`; lb.style.cssText = `top:6px;right:6px;`; }
-}
-function drawSplit() {
-  const g = spQ[spI]; if (!g) { show('paper'); return; }
-  if (g.start == null) { g.start = spNext; g.book = book; g.useA = !(g.start === 1 && !pageTaken(g.book, 1) && lastPage(g.book) === 0); g.useB = true; g.replace = false; }
-  const H = spHoriz(g), [na, nb] = H ? ['上', '下'] : ['左', '右'], n = spNums(g);
-  $('#sp-pos').textContent = `${spI + 1} / ${spQ.length}`;
-  const img = $('#sp-img'); if (img.dataset.n !== g.full) { img.dataset.n = g.full; img.src = imgUrl(g.full); }
-  $('#sp-book').value = g.book; if (document.activeElement !== $('#sp-start')) $('#sp-start').value = String(g.start);
-  $('#sp-ta').className = 'chip' + (g.useA ? ' on' : ''); $('#sp-tb').className = 'chip' + (g.useB ? ' on' : '');
-  $('#sp-ta').textContent = `${na} ${g.useA ? g.book + '-' + n.a : '使わない'}`; $('#sp-tb').textContent = `${nb} ${g.useB ? g.book + '-' + n.b : '使わない'}`;
-  $('#sp-la').textContent = `${na} ${g.useA ? g.book + '-' + n.a : '×'}`; $('#sp-lb').textContent = `${nb} ${g.useB ? g.book + '-' + n.b : '×'}`;
-  $('#sp-la').classList.toggle('off', !g.useA); $('#sp-lb').classList.toggle('off', !g.useB);
-  const clash = [g.useA ? n.a : null, g.useB ? n.b : null].filter(x => x != null && pageTaken(g.book, x));
-  $('#sp-rep').hidden = !clash.length; $('#sp-rep').className = 'chip' + (g.replace ? ' on' : ''); $('#sp-rep').textContent = '🔁 撮り直し（古いページを置き換える）';
-  const none = !g.useA && !g.useB, bad = !isBook(g.book) || !(g.start > 0);
-  const msg = $('#sp-msg'); msg.className = 'nmmsg';
-  if (bad) { msg.className += ' bad'; msg.textContent = 'メモ帳は A〜Z・AA…、ページは 1 以上の数です'; }
-  else if (none) { msg.className += ' bad'; msg.textContent = '左も右も使わないと、保存するものがありません'; }
-  else if (clash.length) { msg.className += g.replace ? '' : ' bad'; msg.textContent = g.replace ? `🔁 ${clash.map(x => g.book + '-' + x).join('、')} を、この写真で置き換えます（古いほうは、ごみ箱へ）` : `⚠️ ${clash.map(x => g.book + '-' + x).join('、')} は、もうあります。撮り直しなら「置き換える」、違うなら番号を変えてください`; }
-  else msg.textContent = `✅ ${[g.useA ? na + ' ' + g.book + '-' + n.a : '', g.useB ? nb + ' ' + g.book + '-' + n.b : ''].filter(Boolean).join('　')}　に分けます`;
-  $('#sp-save').disabled = bad || none || (clash.length > 0 && !g.replace);
-  $('#sp-save').textContent = spI + 1 < spQ.length ? '分けて保存して次へ' : '分けて保存する';
-  $('#sp-wrap').classList.toggle('h', H); spPosLine(g);
-}
-function spMove(e) {
-  const g = spQ[spI]; if (!g) return; const r = $('#sp-img').getBoundingClientRect(), H = spHoriz(g);
-  g.ratio = Math.min(.85, Math.max(.15, H ? (e.clientY - r.top) / r.height : (e.clientX - r.left) / r.width)); spPosLine(g);
-}
-$('#sp-wrap').addEventListener('pointerdown', e => { spDrag = true; $('#sp-wrap').setPointerCapture(e.pointerId); spMove(e); e.preventDefault(); });
-$('#sp-wrap').addEventListener('pointermove', e => { if (spDrag) spMove(e); });
-for (const ev of ['pointerup', 'pointercancel']) $('#sp-wrap').addEventListener(ev, () => { spDrag = false; });
-$('#sp-img').addEventListener('load', () => { const g = spQ[spI]; if (g) spPosLine(g); });
-const spNudge = d => { const g = spQ[spI]; if (!g) return; g.ratio = Math.min(.85, Math.max(.15, g.ratio + d)); spPosLine(g); };
-$('#sp-n-minus').onclick = () => spNudge(-0.004); $('#sp-n-plus').onclick = () => spNudge(0.004);
-$('#sp-auto').onclick = () => { const g = spQ[spI]; if (g) { g.ratio = g.auto; spPosLine(g); } };
-$('#sp-ta').onclick = () => { const g = spQ[spI]; if (g) { g.useA = !g.useA; drawSplit(); } };
-$('#sp-tb').onclick = () => { const g = spQ[spI]; if (g) { g.useB = !g.useB; drawSplit(); } };
-$('#sp-rep').onclick = () => { const g = spQ[spI]; if (g) { g.replace = !g.replace; drawSplit(); } };
-$('#sp-book').oninput = e => { const g = spQ[spI]; if (g) { g.book = e.target.value.trim().toUpperCase(); drawSplit(); } };
-$('#sp-start').oninput = e => { const g = spQ[spI]; if (g) { g.start = parseInt(e.target.value, 10) || 0; drawSplit(); } };
-$('#sp-dec').onclick = () => { const g = spQ[spI]; if (g) { g.start = Math.max(1, (g.start || 1) - 1); drawSplit(); } };
-$('#sp-inc').onclick = () => { const g = spQ[spI]; if (g) { g.start = (g.start || 0) + 1; drawSplit(); } };
-const loadImg = src => new Promise((ok, ng) => { const i = new Image(); i.onload = () => ok(i); i.onerror = ng; i.src = src; });
-async function spSave() {
-  const g = spQ[spI]; if (!g || $('#sp-save').disabled) return;
-  $('#sp-save').disabled = true;
-  try {
-    const im = await loadImg(imgUrl(g.full)), W = im.naturalWidth, Ht = im.naturalHeight, H = Ht > W, len = H ? Ht : W;
-    const cut = Math.round(g.ratio * len), inset = Math.round(len * 0.004);   // 折り目の影を、少し落とす
-    const n = spNums(g), at = nowAt(), t = rid();
-    let last = 0;
-    for (const [s0, s1, page, k] of [[0, cut - inset, g.useA ? n.a : null, 'a'], [cut + inset, len, g.useB ? n.b : null, 'b']]) {
-      if (page == null) continue;
-      const c = document.createElement('canvas'); c.width = H ? W : s1 - s0; c.height = H ? s1 - s0 : Ht;
-      c.getContext('2d').drawImage(im, H ? 0 : s0, H ? s0 : 0, c.width, c.height, 0, 0, c.width, c.height);
-      const name = `pm-${t}-${k}.jpg`, had = pageTaken(g.book, page);
-      try { levels(c); } catch (_) {}
-      if (!Native.writeB64(name, c.toDataURL('image/jpeg', 0.93).split(',')[1])) throw new Error('write');
-      if (had && g.replace) for (const old of pmemos().filter(i => i.d.book === g.book && +i.d.page === page)) trashItem(old);
-      save(name.replace(/\.jpg$/, '.json'), { type: 'pmemo', at, book: g.book, page, image: name, ...(had && g.replace ? { replace: true } : {}) });
-      bumpBook(g.book, page); last = page;
-    }
-    Native.remove(g.full); book = g.book; Native.setPref('book', book); Native.setPref('pmNext', ''); spNext = n.after; spI++; load();
-    if (spI < spQ.length) drawSplit(); else { show('paper'); toast(`📓 メモ帳 ${g.book}: p.${last} まで分けて保存しました`); }
-  } catch { toast('分けられませんでした（写真が大きすぎるかもしれません）'); $('#sp-save').disabled = false; }
-}
-$('#sp-save').onclick = spSave;
-function spLeave() { for (const g of spQ.slice(spI)) Native.remove(g.full); spQ = []; spI = 0; show('paper'); }
-$('#sp-back').onclick = () => { if (confirm('見開きの写真を、保存せずにやめますか？')) spLeave(); };
-$('#sp-drop').onclick = () => { if (!confirm('この見開きの写真を、保存せずに捨てますか？')) return; Native.remove(spQ[spI].full); spI++; if (spI < spQ.length) drawSplit(); else { spQ = []; show('paper'); } };
-
-// 写真を見る・番号を直す（メモ帳）。撮り直し・消すのは、PC に取り込み済みでもできる
-let viewing = null;
-function openViewer(name) {
-  viewing = items.find(i => i.name === name); if (!viewing) return;
-  $('#v-img').src = imgUrl(viewing.d.image); $('#v-book').value = viewing.d.book; $('#v-page').value = viewing.d.page;
-  const ro = isSent(viewing); for (const id of ['#v-book', '#v-page', '#v-ok']) $(id).disabled = ro; $('#v-del').hidden = false; $('#v-re').hidden = false; $('#viewer').hidden = false;
-}
-$('#v-x').onclick = () => { $('#viewer').hidden = true; viewing = null; };
-$('#v-ok').onclick = () => {
-  const b = $('#v-book').value.trim().toUpperCase(), p = parseInt($('#v-page').value, 10);
-  if (!isBook(b) || !(p > 0)) return toast('メモ帳は A〜Z・AA…、ページは 1 以上の数');
-  if (pageTaken(b, p, viewing.name)) return toast(`${b}-${p} は、もうあります。ほかの番号にしてください`);
-  viewing.d.book = b; viewing.d.page = p; save(viewing.name, viewing.d); bumpBook(b, p); $('#viewer').hidden = true; load(); drawPaper(); toast(`${b}-${p} にしました`);
-};
-$('#v-re').onclick = () => { if (!viewing) return; rescanOf = viewing; $('#viewer').hidden = true; scanCtx = 'page'; scan('page'); };
-$('#v-del').onclick = () => {
-  if (!viewing) return; const sent = isSent(viewing);
-  if (!confirm(sent ? 'この写真を、スマホから消しますか？（PC には取り込み済みです。ごみ箱から戻せます）' : 'この写真を、ごみ箱へ移しますか？（あとで戻せます）')) return;
-  trashItem(viewing); $('#viewer').hidden = true; viewing = null; load(); drawPaper(); toast('🗑️ ごみ箱へ移しました');
-};
-// 紙の写真の補正: 明るさを引き伸ばし（影・暗さを持ち上げる）、文字を濃くする
-function levels(c) {
-  const x = c.getContext('2d'), d = x.getImageData(0, 0, c.width, c.height), p = d.data, h = new Uint32Array(256);
-  for (let i = 0; i < p.length; i += 16) h[(p[i] * 77 + p[i + 1] * 150 + p[i + 2] * 29) >> 8]++;
-  const tot = Array.from(h).reduce((a, b) => a + b, 0); let lo = 0, hi = 255, a = 0;
-  for (let i = 0; i < 256; i++) { a += h[i]; if (a > tot * 0.01) { lo = i; break; } }
-  a = 0; for (let i = 255; i >= 0; i--) { a += h[i]; if (a > tot * 0.35) { hi = i; break; } }   // 紙の白を、上位の山に合わせる
-  if (hi - lo < 40) return;
-  const k = 255 / (hi - lo), lut = new Uint8Array(256);
-  for (let i = 0; i < 256; i++) lut[i] = Math.max(0, Math.min(255, Math.pow(Math.max(0, i - lo) * k / 255, 1.15) * 255));
-  for (let i = 0; i < p.length; i += 4) { p[i] = lut[p[i]]; p[i + 1] = lut[p[i + 1]]; p[i + 2] = lut[p[i + 2]]; }
-  x.putImageData(d, 0, 0);
-}
 function trashItem(it) {   // ごみ箱へ。移せなかったときは、そのまま消す（消えないままにはしない）
   const t = n => { let ok = false; try { ok = !!(Native.toTrash && Native.toTrash(n)); } catch { } if (!ok) { try { Native.remove(n); } catch { } } };
   t(it.name); for (const f of [it.d.image, it.d.file]) if (f) t(f);
 }
-
-// ---- 名前を付ける（PC の紙の取り込みと同じ: ID とキーワード。途中でやめても、付けなくてもよい）
-let nq = [], ni = 0, lastId = Native.pref('lastPaperId') || '';
-const paperIdsPc = () => new Set();   // PC の紙の ID は、スマホには映さない。かぶりは、PC に取り込むときに確かめる
-const kwPool = () => { const c = new Map(); for (const k of (Native.pref('recentKw') || '').split('、').filter(Boolean)) c.set(k, (c.get(k) || 0) + 1000); return [...c.entries()].sort((a, b) => b[1] - a[1]).map(x => x[0]).slice(0, 30); };
-function takenBy(id, self) { if (paperIdsPc().has(id)) return 'PC'; const o = papers().find(i => i.name !== self && i.d.name && i.d.name.id === id); return o ? 'スマホ' : ''; }
-const free = id => { let x = id; while (takenBy(x, nq[ni])) x = sibling(x); return x; };
-function startNaming(list, at) { nq = list.filter(Boolean); ni = Math.max(0, at); if (!nq.length) return toast('名前を付けるノートがありません'); show('name'); }
-function drawName() {
-  const it = items.find(i => i.name === nq[ni]); if (!it) { show('paper'); return; }
-  $('#nm-pos').textContent = `${ni + 1} / ${nq.length}`; $('#nm-img').src = imgUrl(it.d.image); $('#nm-box').classList.remove('zoom');
-  const ro = isSent(it); $('#nm-id').value = it.d.name ? it.d.name.id : ''; $('#nm-kw').value = it.d.name ? (it.d.name.kws || []).join('、') : '';
-  for (const id of ['#nm-id', '#nm-kw', '#nm-save']) $(id).disabled = ro; $('#nm-clear').hidden = ro || !it.d.name; $('#nm-del').hidden = false;
-  $('#nm-save').textContent = ni + 1 < nq.length ? '保存して次へ' : '保存して終わる';
-  const known = [...paperIdsPc(), ...papers().filter(i => i.d.name).map(i => i.d.name.id)].filter(isId).sort(cmpId);   // 前に付けた ID が無ければ、いちばん大きい紙の ID を基準に
-  const base = lastId && isId(lastId) ? lastId : known.length ? known[known.length - 1] : '', has = () => false;
-  const sug = base ? [['↔️ 並列', free(sibling(base))], ['🌱 子', free(child(base))], ...(upId(base) ? [['↰ 親の次', free(sibling(upId(base)))]] : [])] : [['🆕 最初', free('1')]];
-  $('#nm-sug').innerHTML = (ro ? '' : sug.map(([l, id]) => `<button class="chip" data-sug="${esc(id)}">${l} <b>${esc(id)}</b></button>`).join('')) + (base ? `<span class="chip" style="border:0;color:var(--sub)">前: ${esc(base)}</span>` : ''); void has;
-  $('#nm-kwc').innerHTML = ro ? '' : kwPool().map(k => `<button class="chip" data-kw="${esc(k)}">${esc(k)}</button>`).join('');
-  checkId(); if (ro) toast('PC に取り込み済みです（直すのは PC で）');
-}
-function checkId() {
-  const v = $('#nm-id').value.trim().toLowerCase(), it = items.find(i => i.name === nq[ni]), el = $('#nm-id'), msg = $('#nm-msg');
-  const t = v && takenBy(v, it && it.name), bad = v && !isId(v) ? 'ID の形が違います（例: 2a1）' : t ? `紙 ${v} は、もう${t}にあります` : '';
-  el.classList.toggle('bad', !!bad); el.classList.toggle('good', !!v && !bad); msg.className = 'nmmsg' + (bad ? ' bad' : ''); msg.textContent = bad || (v ? '✅ 使えます' : 'ID を入れるか、下の候補を押す（空のまま「飛ばす」もできます）');
-  return !bad;
-}
-$('#nm-id').addEventListener('input', checkId);
-$('#nm-id').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('#nm-kw').focus(); } });
-$('#nm-kw').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); nameSave(); } });
-$('#nm-sug').onclick = e => { const b = e.target.closest('[data-sug]'); if (!b) return; $('#nm-id').value = b.dataset.sug; checkId(); };
-$('#nm-kwc').onclick = e => { const b = e.target.closest('[data-kw]'); if (!b) return; const cur = $('#nm-kw').value.split(/[、,，]/).map(s => s.trim()).filter(Boolean); if (!cur.includes(b.dataset.kw)) cur.push(b.dataset.kw); $('#nm-kw').value = cur.join('、'); };
-$('#nm-box').onclick = () => $('#nm-box').classList.toggle('zoom');
-const nameNext = () => { if (ni + 1 < nq.length) { ni++; drawName(); } else { toast('おしまい'); show('paper'); } };
-function nameSave() {
-  const it = items.find(i => i.name === nq[ni]); if (!it || isSent(it)) return nameNext();
-  const id = $('#nm-id').value.trim().toLowerCase(), kws = $('#nm-kw').value.split(/[、,，]/).map(s => s.trim()).filter(Boolean);
-  if (!id) { if (kws.length) return toast('キーワードだけでは保存できません。ID を入れてください'); return nameNext(); }
-  if (!checkId()) return;
-  it.d.name = { id, kws, at: nowAt() }; save(it.name, it.d); lastId = id; Native.setPref('lastPaperId', id);
-  if (kws.length) Native.setPref('recentKw', [...new Set([...kws, ...(Native.pref('recentKw') || '').split('、').filter(Boolean)])].slice(0, 20).join('、'));
-  load(); toast(`紙 ${id} にしました`); nameNext();
-}
-$('#nm-save').onclick = nameSave;
-$('#nm-skip').onclick = nameNext;
-$('#nm-back').onclick = () => show('paper');
-$('#nm-clear').onclick = () => { const it = items.find(i => i.name === nq[ni]); if (!it || isSent(it)) return; delete it.d.name; save(it.name, it.d); load(); drawName(); toast('名前を外しました'); };
-$('#nm-del').onclick = () => { const it = items.find(i => i.name === nq[ni]); if (!it || !confirm(isSent(it) ? 'この写真を、スマホから消しますか？（PC には取り込み済みです。ごみ箱から戻せます）' : 'この写真を、ごみ箱へ移しますか？（あとで戻せます）')) return; trashItem(it); load(); nq.splice(ni, 1); if (!nq.length) { show('paper'); return; } if (ni >= nq.length) ni = nq.length - 1; drawName(); };
 
 // ---- ごみ箱（写真・録音・ノート）
 function drawTrash() {
@@ -1185,7 +926,6 @@ function drawTrash() {
     return `<div class="row">${img ? `<img src="${esc(Native.trashUrl(img.name))}" style="width:46px;height:58px;object-fit:cover;border-radius:6px" alt="">` : ''}<span class="t">${esc(label)}</span><span class="sub">${pad(when.getMonth() + 1)}/${pad(when.getDate())} ${pad(when.getHours())}:${pad(when.getMinutes())}</span><button class="chip" data-restore="${esc(f.name)}">戻す</button></div>`;
   }).join('') : '<div class="none">ごみ箱は空です</div>';
 }
-$('#b-trash').onclick = () => { if (!Native.trashList) return toast('ごみ箱は、スマホのアプリで使えます'); drawTrash(); $('#trashsheet').hidden = false; };
 $('#trash-x').onclick = () => { $('#trashsheet').hidden = true; load(); draw(); };
 $('#trash-res').onclick = e => {
   const b = e.target.closest('[data-restore]'); if (!b) return;
@@ -1202,25 +942,13 @@ const fileIconOf = n => /\.(png|jpe?g|gif|webp|bmp|avif)$/i.test(n) ? '🖼' : /
 const isPicName = n => /\.(png|jpe?g|gif|webp|bmp|avif)$/i.test(n);
 const sizeText = b => b < 1024 ? b + ' B' : b < 1048576 ? Math.round(b / 1024) + ' KB' : (b / 1048576).toFixed(1) + ' MB';
 function drawFiles() {
+  const archive = items.filter(i => ['paper', 'pmemo'].includes(i.d.type) && i.d.image);
   const fl = items.filter(i => i.d.type === 'file').sort((a, b) => (b.d.at || '').localeCompare(a.d.at || ''));
   $('#fl-list').innerHTML = fl.length ? fl.map(it => `<div class="row">${isPicName(it.d.file) ? `<img src="${esc(imgUrl(it.d.file))}" loading="lazy" style="width:46px;height:46px;object-fit:cover;border-radius:6px;flex:none" alt="">` : `<span style="font-size:30px;width:46px;text-align:center;flex:none">${fileIconOf(it.d.name)}</span>`}<span class="t">${esc(it.d.name)}<br><small style="color:var(--sub)">${esc(showAt(it.d.at))}${it.d.size ? ' ・ ' + sizeText(+it.d.size) : ''}</small></span><span class="badge${isSent(it) ? ' ok' : ''}">${isSent(it) ? '✔ 取り込み済み' : '未送信'}</span><button class="ib" data-fdel="${esc(it.name)}" aria-label="ごみ箱へ">🗑️</button></div>`).join('') : '<div class="none">送ったファイルは、まだありません</div>';
+  if (archive.length) $('#fl-list').insertAdjacentHTML('beforeend', archive.map(({ d }) => `<details class="row"><summary>${esc(d.type === 'pmemo' ? `${d.book}-${d.page}` : d.name?.id || showAt(d.at))}</summary><img loading="lazy" src="${esc(imgUrl(d.image))}" alt="" style="width:100%"></details>`).join(''));
   $('#fl-hint').innerHTML = hintFor(fl.map(x => x.name), 'file');
 }
 $('#fl-list').onclick = e => { const b = e.target.closest('[data-fdel]'); if (!b) return; const it = items.find(i => i.name === b.dataset.fdel); if (it && confirm(isSent(it) ? 'このファイルを、スマホから消しますか？（PC には取り込み済みです。ごみ箱から戻せます）' : 'このファイルを、ごみ箱へ移しますか？（まだ PC に送っていません。ごみ箱から戻せます）')) { trashItem(it); load(); drawFiles(); } };
-$('#fl-pick').onclick = () => {
-  const f = document.createElement('input'); f.type = 'file'; f.multiple = true;   // accept を付けない: 何でも選べる
-  f.onchange = async () => {
-    let n = 0;
-    for (const file of f.files) {
-      const b64 = await new Promise(rs => { const fr = new FileReader(); fr.onload = () => rs(String(fr.result).split(',')[1] || ''); fr.onerror = () => rs(''); fr.readAsDataURL(file); });
-      const ext = ((file.name.match(/\.([A-Za-z0-9]{1,8})$/) || [])[1] || 'bin').toLowerCase(), id = rid(), body = `file-${id}.${ext}`;
-      if (!Native.writeB64(body, b64)) { toast('「' + file.name + '」を保存できませんでした'); continue; }
-      save(`file-${id}.json`, { type: 'file', at: nowAt(), file: body, name: file.name, size: file.size }); n++;
-    }
-    load(); drawFiles(); if (n) toast(`📎 ${n} 件を入れました。PC につなぐと送られます`);
-  };
-  f.click();
-};
 // ==== 録音（スマホでは録るだけ。PC に取り込むと、PC で文字にする）====
 const recState = () => { try { return JSON.parse(Native.recState ? Native.recState() : '{}'); } catch { return {}; } };
 const mmss = s => `${pad(Math.floor(s / 60))}:${pad(s % 60)}`;
@@ -1249,6 +977,8 @@ function readAlarm() { try { return JSON.parse(Native.alarmGet()); } catch { ret
 function drawAlarm() {
   const a = readAlarm(); if (!a) return;
   $('#al-on').checked = a.on; for (const [id, v] of [['#al-min', a.minutes], ['#al-from', a.from], ['#al-to', a.to], ['#al-ring', a.ring]]) if (document.activeElement !== $(id)) $(id).value = String(v);
+  $('#al-mode').value = a.alarm ? 'alarm' : 'notice';
+  $('#al-ring-row').hidden = !a.alarm;
   $('#al-warn').hidden = !a.on || a.notif; $('#al-exact').hidden = !a.on || a.exact;
   const n = a.on && a.next ? new Date(a.next) : null;
   $('#al-next').textContent = n ? `次の通知: ${n.getFullYear()}-${pad(n.getMonth() + 1)}-${pad(n.getDate())} ${pad(n.getHours())}:${pad(n.getMinutes())}` : (a.on ? '' : '今は、通知は出ません（初めは、オフです）');
@@ -1257,23 +987,20 @@ function saveAlarm() {
   if (!hasAlarm) return;
   const num = (id, lo, hi, def) => { const v = parseInt($(id).value, 10); return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : def; };
   const cur = readAlarm() || {};
-  Native.alarmSet(JSON.stringify({ on: $('#al-on').checked, minutes: num('#al-min', 1, 1440, cur.minutes || 60), from: num('#al-from', 0, 24, cur.from ?? 9), to: num('#al-to', 0, 24, cur.to ?? 23), ring: num('#al-ring', 0, 600, cur.ring || 0) }));
+  Native.alarmSet(JSON.stringify({ on: $('#al-on').checked, minutes: num('#al-min', 1, 1440, cur.minutes || 30), from: num('#al-from', 0, 24, cur.from ?? 9), to: num('#al-to', 0, 24, cur.to ?? 23), ring: num('#al-ring', 0, 600, cur.ring || 0), alarm: $('#al-mode').value === 'alarm' }));
   drawAlarm();
 }
 $('#b-alarm').onclick = () => { if (!hasAlarm) return toast('⏰ 通知は、スマホのアプリで使えます'); drawAlarm(); $('#alarmsheet').hidden = false; };
 $('#alarm-x').onclick = () => { $('#alarmsheet').hidden = true; };
-for (const id of ['#al-on', '#al-min', '#al-from', '#al-to', '#al-ring']) $(id).onchange = () => { if (id === '#al-on' && $('#al-on').checked && Native.askNotify && !(readAlarm() || {}).notif) Native.askNotify(); saveAlarm(); };
+for (const id of ['#al-on', '#al-min', '#al-from', '#al-to', '#al-ring', '#al-mode']) $(id).onchange = () => { if (id === '#al-on' && $('#al-on').checked && Native.askNotify && !(readAlarm() || {}).notif) Native.askNotify(); saveAlarm(); };
 $('#al-notif').onclick = () => Native.askNotify && Native.askNotify();
 $('#al-exactbtn').onclick = () => Native.askExact && Native.askExact();
 // 戻るボタン（Android）
 window.onBack = () => {
-  for (const id of ['#act', '#alarmsheet', '#fmtsheet', '#sheet', '#trashsheet', '#viewer']) if (!$(id).hidden) { $(id).hidden = true; return true; }
+  for (const id of ['#act', '#alarmsheet', '#fmtsheet', '#sheet', '#trashsheet']) if (!$(id).hidden) { $(id).hidden = true; return true; }
   if (tab === 'edit') { $('#edit-back').click(); return true; }
-  if (tab === 'name') { show('paper'); return true; }
-  if (tab === 'split') { $('#sp-back').click(); return true; }
-  if (selMode) { setSel(false); return true; }
   if (tab === 'notes' && nMode) { nMode = null; drawNMode(); return true; }
-  if (['memo', 'diary', 'notes', 'task', 'files', 'rec'].includes(tab)) { show('chat'); return true; }   // 前の記録からはチャットへ戻る
+  if (['memo', 'diary', 'notes', 'task', 'files', 'rec', 'pc-tasks', 'plan', 'calendar'].includes(tab)) { show('chat'); return true; }   // 前の記録からはチャットへ戻る
   return false;
 };
 window.reload = () => { load(); draw(); };   // PC につないだあと、Native から呼ぶ
@@ -1284,9 +1011,9 @@ window.resumeToday = () => {
   if (away) for (const k of Object.keys(days)) days[k] = today();
   draw(); chatFlush();
 };
-window.openPrompt = () => { lastActive = Date.now(); for (const id of ['#alarmsheet', '#fmtsheet', '#sheet', '#act', '#trashsheet', '#viewer']) $(id).hidden = true; load(); days.memo = today(); if (tab === 'edit') { clearTimeout(saveTimer); saveNote(); load(); } show('chat'); setTimeout(() => $('#chat-in').focus(), 150); };
+window.openPrompt = () => { lastActive = Date.now(); for (const id of ['#alarmsheet', '#fmtsheet', '#sheet', '#act', '#trashsheet']) $(id).hidden = true; load(); days.memo = today(); if (tab === 'edit') { clearTimeout(saveTimer); saveNote(); load(); } show('chat'); setTimeout(() => $('#chat-in').focus(), 150); };
 ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, () => { lastActive = Date.now(); }, true));
-document.addEventListener('visibilitychange', () => { if (!document.hidden && tab !== 'edit' && tab !== 'name' && tab !== 'split') { load(); draw(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && tab !== 'edit') { load(); draw(); } });
 load(); show(recState().on ? 'rec' : 'chat'); chatFlush();
 })();
 </script>

@@ -62,7 +62,7 @@ const idOf = (t: string) => Object.entries(mdFiles()).find(([, s]) => s.includes
 
 
 // ---------- スマホ用アプリの画面(2026-11-28)。ブラウザでも動く形(保存先は localStorage)で、タスクを試す ----------
-test("スマホの画面: 最初はチャット(未送信の印)。前の記録のタスクも開いて書ける", async () => {
+test("スマホの画面: 入力はチャットにまとめ、PC のタスクをタブで表示する", async () => {
   const url = "file://" + path.resolve("android/app/src/main/assets/phone/index.html");
   const [ph] = await Promise.all([
     app.waitForEvent("window"),
@@ -78,19 +78,29 @@ test("スマホの画面: 最初はチャット(未送信の印)。前の記録�
   await ph.locator("#chat-send").click();
   await expect(ph.locator("#chat-list .entry")).toHaveCount(1);
   await expect(ph.locator("#chat-list .st")).toHaveText("未送信");
-  // 前の記録(タスクなど)はチャットの上から開ける
-  await ph.locator('#chat-old [data-old="task"]').click();
-  await expect(ph.locator("#ttl")).toHaveText("タスク");
-  // 期限なし
-  await ph.locator("#task-in").fill("牛乳を買う");
-  await ph.locator("#task-send").click();
-  await expect(ph.locator(".task")).toHaveCount(1);
-  // 期限・繰り返しのタスクは修正25 の 3 段目(タスク)で作り直す
-  // 受信箱に書いたもの(PC が取り込む形)
+  await ph.getByRole("button", { name: "この文章をピン留め" }).click();
+  await expect(ph.locator("#pinned-text")).toHaveText("牛乳を買う");
+  await ph.reload();
+  await expect(ph.locator("#pinned-text")).toHaveText("牛乳を買う");
+
+  await expect(ph.locator(".tabs button")).toHaveText([/チャット/, /タスク/, /予定/, /カレンダー/]);
+  await ph.evaluate(() => {
+    const due = new Date().toLocaleDateString("sv-SE");
+    localStorage.setItem("pref:pcTasks", JSON.stringify([{ id: "a", text: "PC から届いたタスク", due, time: "10:00" }]));
+  });
+  await ph.locator('[data-t="pc-tasks"]').click();
+  await expect(ph.locator("#pc-tasks-list")).toContainText("PC から届いたタスク");
+  await ph.locator('[data-t="plan"]').click();
+  await expect(ph.locator("#plan-list")).toContainText("10:00");
+  await ph.locator('[data-t="calendar"]').click();
+  await expect(ph.locator("#cal-days .on")).toHaveCount(1);
+  await expect(ph.locator("#cal-list")).toContainText("PC から届いたタスク");
+
+  await ph.getByRole("button", { name: "設定と過去の記録" }).click();
+  await ph.getByRole("button", { name: "過去のタスク", exact: true }).click();
+  await expect(ph.locator("#ttl")).toHaveText("過去のタスク");
+  await expect(ph.locator("#task-in")).toBeHidden();
   const files = await ph.evaluate(() => Object.keys(JSON.parse(localStorage.getItem("yn:files") || "{}")));
-  expect(files.filter((n: string) => n.startsWith("task-")).length).toBe(1);
-  expect(files.filter((n: string) => n.startsWith("chat-")).length).toBe(1);
-  await ph.screenshot({ path: path.join(shots || process.env.TMPDIR || tmpdir(), "60-phone-task.png") });
-  // タブは チャット・紙 だけ(修正25)
-  await expect(ph.locator(".tabs button")).toHaveText([/チャット/, /紙/]);
+  expect(files.filter((n: string) => n.startsWith("task-"))).toHaveLength(0);
+  expect(files.filter((n: string) => n.startsWith("chat-"))).toHaveLength(1);
 });
