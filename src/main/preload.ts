@@ -44,6 +44,7 @@ const api = {
   aiInfo: (): Promise<AiInfoView> => ipcRenderer.invoke("ai:info"),
   aiSetNgrok: (ng: { authtoken: string; domain: string } | null): Promise<AiInfoView> => ipcRenderer.invoke("ai:setNgrok", ng),
   aiNgrok: (): Promise<{ domain: string } | null> => ipcRenderer.invoke("ai:ngrok"),
+  phoneLink: (): Promise<string | null> => ipcRenderer.invoke("phone:link"),
   aiFetchImage: (url: string): Promise<{ rel: string; name: string }> => ipcRenderer.invoke("ai:fetchImage", url),
   onAiInfo: (fn: (i: AiInfoView) => void) => ipcRenderer.on("ai:info", (_e, i) => fn(i)),
   onAiCall: (fn: (c: { id: number; name: string; args: Record<string, unknown> }) => Promise<{ text: string; isError?: boolean }>) =>

@@ -58,6 +58,9 @@ export class AiConnect {
     private upload?: (name: string, data: Uint8Array) => Promise<string>,
   ) {}
 
+  /** スマホの入口の鍵(AI の鍵とは別。漏れても保管フォルダ全体は触れない。2026-12-04 修正25) */
+  phoneToken: string | null = null;
+
   async start(token: string, outside: boolean, ngrok?: NgrokSettings | null): Promise<AiInfo> {
     await this.stop();
     const http = createServer((req, res) => void this.serve(req, res, token));
@@ -109,6 +112,8 @@ export class AiConnect {
       res.writeHead(403);
       return void res.end();
     }
+    const pt = this.phoneToken;
+    if (pt && (url === `/phone/${pt}/send` || url === `/phone/${pt}/updates`)) return void (await this.servePhone(req, res, url.endsWith("/send") ? "send" : "updates", query));
     if (!okPath && !okUpload) {
       res.writeHead(404);
       return void res.end();
@@ -173,6 +178,47 @@ export class AiConnect {
       send(200, { asset: await this.upload(name, new Uint8Array(data)), name, bytes: data.length });
     } catch (e) {
       send(500, { error: (e as Error).message });
+    }
+  }
+
+  /**
+   * スマホの入口(2026-12-04 修正25): 書き込みを受け取る・返事を返す。スマホは電波があるときにためた分を送る(同じ id は 2 回足さない)。
+   * - POST /phone/<鍵>/send  { id, at, text, photo?: base64, photo_name? } → { ok, id }
+   * - GET  /phone/<鍵>/updates?since=<時刻> → { replies: [{ id, dest, reply, at }] }
+   */
+  private async servePhone(req: IncomingMessage, res: ServerResponse, kind: "send" | "updates", query: string): Promise<void> {
+    const send = (code: number, o: unknown): void => {
+      res.writeHead(code, { "content-type": "application/json" });
+      res.end(JSON.stringify(o));
+    };
+    try {
+      if (kind === "updates") {
+        if (req.method !== "GET") return void send(405, { error: "GET only" });
+        const r = await this.exec("_phone_updates", { since: new URLSearchParams(query).get("since") ?? "" });
+        return void send(r.isError ? 500 : 200, r.isError ? { error: r.text } : JSON.parse(r.text));
+      }
+      if (req.method !== "POST") return void send(405, { error: "POST only" });
+      const chunks: Buffer[] = [];
+      let size = 0;
+      for await (const c of req) {
+        size += (c as Buffer).length;
+        if (size > MAX_MCP_BODY) return void send(413, { error: "too large" });
+        chunks.push(c as Buffer);
+      }
+      const m = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { id?: string; at?: string; text?: string; photo?: string; photo_name?: string };
+      let file: string | undefined;
+      if (m.photo) {
+        if (!this.upload) return void send(501, { error: "photos are not available" });
+        const data = new Uint8Array(Buffer.from(m.photo, "base64"));
+        const ext = imageExt(data);
+        if (!ext || data.length > MAX_IMAGE) return void send(415, { error: "not an image" });
+        const name = (m.photo_name ?? "photo").replace(/[^\p{L}\p{N}._-]+/gu, "_").slice(-60).replace(/\.[^.]*$/, "") + ext;
+        file = await this.upload(name, data);
+      }
+      const r = await this.exec("_phone_send", { id: m.id, at: m.at, text: m.text ?? "", file });
+      send(r.isError ? 400 : 200, r.isError ? { error: r.text } : JSON.parse(r.text));
+    } catch (e) {
+      send(400, { error: (e as Error).message });
     }
   }
 
