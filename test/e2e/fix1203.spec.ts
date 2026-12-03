@@ -197,3 +197,26 @@ test("チェックリストの表示中のリンクも1クリックでボード�
   expect(page.url()).toBe(url);
   expect(body()).toContain("[ ]");
 });
+
+test("修正23: 長い文は 480px で折り返して左寄せ。短い文は 1 行のまま。グループの右クリックで新しい版", async () => {
+  const ids = await page.evaluate(() => {
+    const { canvas, vault } = (window as any).__app;
+    const long = vault.create({ type: "text", title: "長い文。".repeat(60), group: canvas.group, x: 0, y: 400 }).id;
+    const short = vault.create({ type: "text", title: "短い", group: canvas.group, x: 0, y: 300 }).id;
+    const g = vault.create({ type: "group", title: "案", group: canvas.group, x: 600, y: 300 }).id;
+    vault.create({ type: "text", title: "中身", group: g, x: 0, y: 0 });
+    canvas.renderNow();
+    return { long, short, g };
+  });
+  const box = (id: string) => page.evaluate((id) => (window as any).__app.canvas.rectOf(id), id);
+  const L = await box(ids.long), S = await box(ids.short);
+  expect(L.w).toBeLessThanOrEqual(482);
+  expect(L.h).toBeGreaterThan(S.h * 3);
+  await expect(page.locator(`.node[data-id="${ids.long}"]`)).toHaveClass(/\blong\b/);
+  await expect(page.locator(`.node[data-id="${ids.short}"]`)).not.toHaveClass(/\blong\b/);
+  await page.locator(`.node[data-id="${ids.g}"]`).click({ button: "right" });
+  await page.locator(".ctxmenu").getByText("その他(コピー", { exact: false }).first().hover();
+  await page.getByText("新しい版を作る").click();
+  const titles = await page.evaluate(() => [...(window as any).__app.vault.nodes.values()].filter((n: any) => n.type === "group").map((n: any) => n.title));
+  expect(titles).toEqual(expect.arrayContaining(["案1", "案2"]));
+});

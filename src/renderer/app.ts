@@ -29,6 +29,7 @@ import { authorOf, boardOf, type BoardState } from "../core/session";
 import { toJsonCanvas, toOutlineText } from "../core/share";
 import { parseNode } from "../core/frontmatter";
 import type { TDNode } from "../core/types";
+import { ensureDayBranches } from "../core/dayboard";
 
 type Theme = "system" | "light" | "dark";
 interface AppState {
@@ -1073,6 +1074,8 @@ class App {
       // 題の付いた日付グループ(2026-11-24-○○)もその日のグループとして使い、日付だけのものを重ねて作らない(統合仕様 11)
       const found = findDayGroup(this.vault, ymd);
       day = found ?? this.childGroup(month, ymd);
+      // 新しい日: 中心と 5 つの枝(予定・記録・相談・調べもの・決定)を置く(2026-12-04 修正23)
+      if (!found && !this.vault.itemsOf(day).length) ensureDayBranches(this.vault, day);
       // 新しい日: 直前の日の「今日、意識したいこと」を引き継ぐ(2026-12-03 修正21)
       if (!found && !attentionOf(this.vault, day) && previousAttentionDay(this.vault, dayGroups(this.vault), ymd, day)) ensureAttention(this.vault, day, dayGroups(this.vault));
     });

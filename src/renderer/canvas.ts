@@ -24,6 +24,8 @@ import { autoGroupTitle } from "../core/grouptitle";
 import { anchorText, citeOf, parseCite } from "../core/cite";
 import { currentClip, setClip, type PassageClip } from "./clip";
 import { allTags, splitTags } from "../core/tags";
+import { isLongText } from "../core/textwrap";
+import { newVersion } from "../core/versions";
 
 export interface View {
   x: number; // 画面 = 世界 * z + (x, y)
@@ -1120,6 +1122,7 @@ export class Canvas {
         }
       }
       el.append(label);
+      if (isLongText(n.title)) el.classList.add("long"); // 折り返す長さの文は左寄せ(修正23)
       if (n.body.trim()) el.append(h("span", { class: "bodymark", title: T.hasBody, "data-act": "body" }, "¶"));
     } else if (n.type === "note") {
       // ノートはタイトルだけ。中身はクリックして開いたときにだけ見せる(2026-11-23 利用者)
@@ -3648,7 +3651,8 @@ export class Canvas {
       { label: T.cutShort, hint: "Ctrl+X", desc: T.cutDesc, action: () => this.copySelection(ids, true) },
     ];
     if (this.host.openBeside && !many) more.push({ label: T.mBeside, hint: n.type === "group" ? "中ボタン" : undefined, action: () => this.host.openBeside!(id) });
-    if (!many && !isRef && n.type === "group") more.push({ label: T.rename, action: () => this.renameGroup(id) }, { label: T.unbundle, desc: T.unbundleDesc, action: () => this.v.unbundle(id) });
+    if (!many && !isRef && n.type === "group") more.push({ label: T.rename, action: () => this.renameGroup(id) }, { label: T.unbundle, desc: T.unbundleDesc, action: () => this.v.unbundle(id) },
+      { label: T.newVersion, desc: T.newVersionDesc, action: () => { const r = newVersion(this.v, this.group, id, (i) => this.rects.get(i) ?? { w: 160, h: 44 }); this.renderNow(); this.setSelection([r.group.id]); } });
     if (!many && !isRef && n.type === "frame") more.push({ label: T.rename, action: () => this.renameFrame(id) });
     if (!many && !isRef && n.type === "text" && n.file) more.push({ label: T.rename, action: () => this.editText(id) });
     if (!many && !isRef && n.type === "text" && n.cite) more.push({ label: T.citeToPlain, action: () => this.v.update(id, { title: this.citeText(n), cite: null }) });

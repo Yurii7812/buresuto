@@ -412,6 +412,8 @@ const JA = {
   fillNone: "背景なし",
   bundle: "束ねる(Ctrl+G)",
   unbundle: "解く",
+  newVersion: "新しい版を作る",
+  newVersionDesc: "今の物を「〇〇1」として残し、同じ物を引用した「〇〇2」を横に作る。並べ直すのは 2 の中で",
   addToGroup: "別のグループにも入れる…",
   removeFromGroup: "このグループから外す",
   delete: "削除(ゴミ箱へ)",

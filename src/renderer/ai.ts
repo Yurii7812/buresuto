@@ -1,5 +1,6 @@
 // AI につなぐ(2026-12-03 利用者): 画面の側。main から来た道具の呼び出しを、今の Vault で動かす。設定の画面も
 import { runAiTool, type AiHost } from "../core/aitools";
+import { wrappedSize } from "../core/textwrap";
 import type { Vault } from "../core/vault";
 import type { Canvas } from "./canvas";
 import { T } from "./strings";
@@ -55,7 +56,7 @@ export class AiBridge {
         const tw = Math.max(...lines.map((l) => textWidth(l, 15)));
         if (n.type === "group") return { w: Math.round(Math.max(120, tw + 48)), h: 44 };
         if (n.type === "note") return { w: Math.round(Math.min(260, tw + 30)), h: 64 };
-        return { w: Math.round(tw + 10), h: lines.length * 23 + 6 };
+        return wrappedSize(n.title, (l) => textWidth(l, 15));
       },
       labelSize: (label, size) => ({ w: textWidth(label, size) + 14, h: size * 1.2 + 6 }),
       fetchImage: (url) => api().aiFetchImage(url),

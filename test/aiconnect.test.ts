@@ -337,3 +337,46 @@ describe("画像のアップロード(2026-12-03「生成画像を直接アッ�
     }
   });
 });
+
+describe("group_items(修正23: 畳む代わりに AI が意味でまとめる)", () => {
+  it("中心の子を意味でグループにし、中心から線、中に要約。1 回で戻せる", async () => {
+    const hub = v.create({ type: "text", title: "中心", group: ROOT_ID, x: 0, y: 0 }).id;
+    const kids = Array.from({ length: 10 }, (_, i) => v.create({ type: "text", title: "子" + i, group: ROOT_ID, x: 200, y: i * 40 }).id);
+    for (const k of kids) v.addLink(hub, k);
+    const before = v.undoDepth();
+    const r = await call("group_items", { board_id: ROOT_ID, groups: [
+      { title: "前半", ids: kids.slice(0, 5), summary: "前半の要点", from: hub },
+      { title: "後半", ids: kids.slice(5), from: hub },
+    ] });
+    expect(r.isError).toBeFalsy();
+    const made = r.json.groups as { id: string; items: number }[];
+    expect(made.map((g) => g.items)).toEqual([5, 5]);
+    for (const g of made) {
+      expect(v.get(g.id)!.type).toBe("group");
+      expect(v.itemPos(ROOT_ID, g.id)).toBeTruthy();
+      expect(v.findLine(hub, g.id)).toBeTruthy();
+    }
+    for (const k of kids) expect(v.itemPos(ROOT_ID, k)).toBeNull();
+    expect(v.itemsOf(made[0].id).some((i) => v.get(i.id)?.title === "前半の要点" && v.get(i.id)?.fill === 3)).toBe(true);
+    // 中にも中心が引用で見える(線が切れない)
+    expect(v.isRefIn(made[0].id, hub)).toBe(true);
+    expect(v.undoDepth()).toBe(before + 1);
+  });
+  it("この板に無い id だけのグループは誤り", async () => {
+    const r = await call("group_items", { board_id: ROOT_ID, groups: [{ title: "x", ids: ["nope"] }] });
+    expect(r.isError).toBe(true);
+  });
+});
+
+describe("read_board brief(修正23)", () => {
+  it("id・種類・題の頭だけと、線の組を返す", async () => {
+    const a = v.create({ type: "text", title: "あ".repeat(60), group: ROOT_ID, x: 0, y: 0 }).id;
+    const b = v.create({ type: "text", title: "短い", group: ROOT_ID, x: 100, y: 0 }).id;
+    v.addLink(a, b);
+    const r = await call("read_board", { board_id: ROOT_ID, brief: true });
+    const row = (r.json.items as string[][]).find((i) => i[0] === a)!;
+    expect(row[2].length).toBe(41);
+    expect(r.json.lines).toContainEqual([a, b]);
+    expect(r.text).not.toContain('"x"');
+  });
+});
