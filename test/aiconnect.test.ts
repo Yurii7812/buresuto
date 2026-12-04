@@ -34,6 +34,24 @@ beforeEach(async () => {
 });
 afterEach(() => t.cleanup());
 
+it("returns source-specific edits after an explicitly saved review checkpoint", async () => {
+  let checkpoint: string | null = null;
+  const recentReview = {
+    read: async () => checkpoint,
+    write: async (at: string) => { checkpoint = at; },
+  };
+  const node = v.create({ type: "note", title: "原案", body: "本文", group: ROOT_ID, x: 0, y: 0 });
+  const since = node.created;
+  await runAiTool({ ...host(), recentReview }, "mark_recent_items_seen", { reviewed_through: since });
+  await call("update_items", { updates: [{ id: node.id, title: "追記済み" }] });
+  const query = await runAiTool({ ...host(), recentReview }, "recent_items", { since_last_check: true, source: "ai" });
+  expect(JSON.parse(query.text).items).toEqual([expect.objectContaining({
+    id: node.id, edits: { ai: expect.objectContaining({ content: { title: { before: "原案", after: "追記済み" } } }) },
+  })]);
+  const created = await call("recent_items", { order: "created", source: "human" });
+  expect(created.json.items.map((item: { id: string }) => item.id)).toContain(node.id);
+});
+
 describe("MCP の受け答え", () => {
   const exec = async (name: string, args: Record<string, unknown>) => runAiTool(host(), name, args);
   it("initialize は版を合わせ、道具を持つと答える。通知には答えない", async () => {

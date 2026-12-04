@@ -14,6 +14,7 @@ import type { Vault } from "./vault";
 
 export interface AiHost {
   v: Vault;
+  recentReview?: { read(): Promise<string | null>; write(at: string): Promise<void> };
   /** その物の、そのボードでの大きさ(画面に出ていれば本物、無ければ見積もり) */
   size(group: string, id: string): { w: number; h: number };
   labelSize?(text: string, size: number): { w: number; h: number };
@@ -33,6 +34,7 @@ export const AI_INSTRUCTIONS = `BURESUTO is the user's note app: an infinite-can
 - Before working, find and read the board titled "AI操作マニュアル" (the user's own rules for AI; search for it). Keep the user's words ("私:") apart from your own notes, link new records to related old ones, and never delete a record because it later turns out wrong: add a correction node instead.
 - Pictures you made yourself (charts, collages): put them on a board with add_items image_base64 (small) or, for big ones when you can send HTTP requests, upload the bytes to POST <this server URL, /mcp/ replaced by /upload/>?name=x.png and pass the returned "asset" as image_asset. Say so honestly if neither is possible; do not claim the image was added.
 - If the user says "BURESUTOの修正をやっておいて" (or "ブレストの修正やっといて"): open the board titled "BURESUTOの修正" (the user's change-request board; "BURESUTO" is an older name) and read its node "AI向け：ここから読む". Do the red "修正N" items that are not yet grouped (a "修正N" board means done), lowest number first. Write what you did in a brown (fill 2) child node starting with "AIの対応:". Whether an item counts as done is the user's decision.
+- For recent writing, use recent_items. Advance the review checkpoint with mark_recent_items_seen only after reviewing all pages.
 - Start with read_overview for the target board, or root if unknown. Search related records with alternatives, a small limit, and compact: true. Read only relevant items. Use list_boards for a whole-vault inventory.
 - Batch new items, references and links in add_items. Omit coordinates to lay out only additions automatically.
 - Connect every new item to a relevant item in the same call. If no link is supplied, the app links it to its board so it is still reachable.
@@ -141,15 +143,22 @@ export const AI_TOOLS: { name: string; description: string; inputSchema: Json; r
   },
   {
     name: "recent_items",
-    description: "List recently created or updated items with timestamps, current content and boards. Historical editor identity and earlier changes are not recorded.",
+    description: "List recently created or updated items with timestamps, current content and boards. Filter by the latest tracked edit for a source. Older records can lack edit metadata.",
     readOnly: true,
     inputSchema: { type: "object", properties: {
       since: S("ISO timestamp, inclusive"),
+      since_last_check: { type: "boolean" },
+      source: { type: "string", enum: ["human", "ai"] },
       until: S("ISO timestamp, inclusive"),
       order: { type: "string", enum: ["created", "updated"] },
       limit: N("maximum items, up to 100"),
       offset: N("pagination offset"),
     } },
+  },
+  {
+    name: "mark_recent_items_seen",
+    description: "Save the reviewed_through timestamp after reviewing all recent_items pages.",
+    inputSchema: { type: "object", properties: { reviewed_through: S("timestamp returned by recent_items") }, required: ["reviewed_through"] },
   },
   {
     name: "update_status",
@@ -300,7 +309,7 @@ function brief(v: Vault, n: TDNode) {
 /** 道具を 1 つ動かす。結果は AI に返す JSON(の文字列) */
 export async function runAiTool(host: AiHost, name: string, args: Json): Promise<{ text: string; isError?: boolean; changed?: string }> {
   try {
-    const r = await run(host, name, args ?? {});
+    const r = await host.v.withEditSource(name.startsWith("_phone_") ? "human" : "ai", () => run(host, name, args ?? {}));
     const compact = name === "read_overview" || name === "add_items" || args?.compact === true || args?.brief === true;
     return { text: JSON.stringify(r.out, null, compact ? undefined : 1), changed: r.changed };
   } catch (e) {
@@ -311,21 +320,41 @@ export async function runAiTool(host: AiHost, name: string, args: Json): Promise
 async function run(host: AiHost, name: string, a: Json): Promise<{ out: unknown; changed?: string }> {
   const v = host.v;
   switch (name) {
+    case "mark_recent_items_seen": {
+      const at = str(a.reviewed_through);
+      need(at && Number.isFinite(Date.parse(at)) && Date.parse(at) <= Date.now(), "invalid reviewed_through");
+      need(host.recentReview, "review checkpoint is unavailable");
+      await host.recentReview!.write(at!);
+      return { out: { reviewed_through: at } };
+    }
     case "recent_items": {
       const order = a.order === "created" ? "created" : "updated";
-      const since = str(a.since), until = str(a.until);
+      const since = str(a.since), until = str(a.until) ?? new Date().toISOString();
       if (since) need(Number.isFinite(Date.parse(since)), "invalid since timestamp");
-      if (until) need(Number.isFinite(Date.parse(until)), "invalid until timestamp");
+      need(Number.isFinite(Date.parse(until)), "invalid until timestamp");
+      const checkpoint = a.since_last_check === true ? await host.recentReview?.read() : null;
+      const source = a.source === "ai" || a.source === "human" ? a.source : undefined;
       const limit = Math.max(1, Math.min(100, Math.trunc(num(a.limit) ?? 30)));
       const offset = Math.max(0, Math.trunc(num(a.offset) ?? 0));
-      const items = [...v.nodes.values()].filter(n => n.id !== ROOT_ID && Number.isFinite(Date.parse(n[order])))
-        .filter(n => (!since || Date.parse(n[order]) >= Date.parse(since)) && (!until || Date.parse(n[order]) <= Date.parse(until)))
-        .sort((a, b) => Date.parse(b[order]) - Date.parse(a[order]) || a.id.localeCompare(b.id));
-      return { out: { items: items.slice(offset, offset + limit).map(n => ({
-        id: n.id, type: typeName(n), title: n.title, body: n.body, created: n.created, updated: n.updated,
-        boards: v.parentsOf(n.id).map(id => ({ id, title: v.get(id)?.title ?? "" })),
-      })), ...(offset + limit < items.length ? { next_offset: offset + limit } : {}),
-      editor_identity: "unavailable", change_history: "unavailable" } };
+      type Edit = { at: string; kind: string; content: Record<string, unknown> };
+      const items = [...v.nodes.values()].flatMap(n => {
+        if (n.id === ROOT_ID) return [];
+        const edits = n.extra.recentEdits as Partial<Record<"human" | "ai", Edit>> | undefined;
+        const edit = source ? edits?.[source] : undefined;
+        if (source && (order === "created" ? n.extra.createdBy !== source : !edit)) return [];
+        const timestamp = Date.parse(order === "updated" && edit ? edit.at : n[order]);
+        if (!Number.isFinite(timestamp) || timestamp > Date.parse(until) ||
+            (since && timestamp < Date.parse(since)) || (checkpoint && timestamp <= Date.parse(checkpoint))) return [];
+        return [{ n, timestamp, edits: source ? { [source]: edit } : edits }];
+      }).sort((a, b) => b.timestamp - a.timestamp || a.n.id.localeCompare(b.n.id));
+      return { out: {
+        items: items.slice(offset, offset + limit).map(({ n, edits }) => ({
+          id: n.id, type: typeName(n), title: n.title, body: n.body, created: n.created, updated: n.updated, edits: edits ?? null,
+          boards: v.parentsOf(n.id).map(id => ({ id, title: v.get(id)?.title ?? "" })),
+        })),
+        reviewed_through: until, previous_checkpoint: checkpoint ?? null,
+        ...(offset + limit < items.length ? { next_offset: offset + limit } : {}),
+      } };
     }
     case "list_boards": {
       const seen = new Set<string>();
@@ -742,7 +771,7 @@ async function addItems(host: AiHost, a: Json): Promise<{ out: unknown; changed?
   };
   const quoted: string[] = [];
   const layout = str(a.layout) ?? "new";
-  v.tx(() => {
+  v.withEditSource("ai", () => v.tx(() => {
     // 作る(中のボードを先に)
     const order = items.map((_, i) => i).sort((x, y) => depths[x] - depths[y]);
     const ext = new Map<string, { x0: number; y0: number; x1: number; y1: number }>();
@@ -826,7 +855,7 @@ async function addItems(host: AiHost, a: Json): Promise<{ out: unknown; changed?
         // 新しい物だけを動かす(今の物はよける)。"all" ならボード全体
         tidyBoard(host, g, layout === "all" ? null : fresh);
       }
-  });
+  }));
   const made = items.map((it, i) => ({ ...(str(it.key) ? { key: str(it.key) } : {}), id: ids[i], ...(imgs[i] ? { file: imgs[i]!.rel } : {}) }));
   return { out: { added: made, lines: lineCount, ...(references.length ? { quoted } : {}) },
     changed: items.length || quoted.length || lineCount
