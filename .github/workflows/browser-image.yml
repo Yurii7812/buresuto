@@ -1,0 +1,15 @@
+name: browser-image
+on:
+  pull_request:
+    paths: ['tools/browser-image/**', '.github/workflows/browser-image.yml']
+  push:
+    branches: [main]
+    paths: ['tools/browser-image/**', '.github/workflows/browser-image.yml']
+jobs:
+  browser-image-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node --check tools/browser-image/extension/worker.js
+      - run: python3 -m unittest discover -s tools/browser-image -p 'test_*.py'
+      - run: python3 -m py_compile tools/browser-image/install.py tools/browser-image/native_host.py
