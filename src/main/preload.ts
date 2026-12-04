@@ -1,5 +1,6 @@
 // 画面(renderer)に渡す、限られた API
 import { contextBridge, ipcRenderer, webUtils } from "electron";
+import type { OriginalImageInput, VerifiedImage } from "../core/aitools";
 
 type AiInfoView = { on: boolean; fixed?: boolean; local: string | null; public: string | null; tunnelError?: string; starting?: boolean };
 
@@ -46,6 +47,7 @@ const api = {
   aiNgrok: (): Promise<{ domain: string } | null> => ipcRenderer.invoke("ai:ngrok"),
   phoneLink: (): Promise<string | null> => ipcRenderer.invoke("phone:link"),
   aiFetchImage: (url: string): Promise<{ rel: string; name: string }> => ipcRenderer.invoke("ai:fetchImage", url),
+  aiFetchOriginalImage: (file: OriginalImageInput): Promise<VerifiedImage> => ipcRenderer.invoke("ai:fetchOriginalImage", file),
   onAiInfo: (fn: (i: AiInfoView) => void) => ipcRenderer.on("ai:info", (_e, i) => fn(i)),
   onAiCall: (fn: (c: { id: number; name: string; args: Record<string, unknown> }) => Promise<{ text: string; isError?: boolean }>) =>
     ipcRenderer.on("ai:call", async (_e, c) => {
