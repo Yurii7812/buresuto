@@ -1,5 +1,5 @@
 import hashlib, pathlib, tempfile, unittest
-from native_host import verified, extension_origin, report
+from native_host import verified, extension_origin, report, jobs
 from unittest.mock import patch
 
 class Verify(unittest.TestCase):
@@ -14,6 +14,15 @@ class Verify(unittest.TestCase):
             self.assertIn("conversation_not_unique",call.call_args.args[2]["updates"][0]["body"])
             with self.assertRaises(ValueError):
                 report({},{},"untrusted text",board)
+
+    def test_jobs_without_title_or_count(self):
+        import json
+        j={"boardId":"destination","title":"image","bytes":10,"sha256":"a"*64}
+        def board(data):
+            return {"items":[{"id":"job","type":"note","title":"BURESUTO_BROWSER_PENDING","body":json.dumps(data)}]}
+        self.assertIsNone(jobs({}, {}, board(j))[0]["imageIndex"])
+        self.assertEqual(jobs({}, {}, board({**j,"imageIndex":1,"imageCount":0,"conversation":"old"}))[0]["imageIndex"],1)
+        self.assertEqual(jobs({}, {}, board({**j,"imageIndex":-1})),[])
 
     def test_original_only(self):
         with tempfile.TemporaryDirectory() as tmp:

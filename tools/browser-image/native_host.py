@@ -38,6 +38,7 @@ STAGES={
     "host_connected":"ローカルホスト接続成功",
     "idle":"保存指示なし",
     "conversation_not_unique":"対象の会話を一意に特定できない",
+    "active_chat_missing":"現在のタブでChatGPTの会話を開いてください",
     "image_count_mismatch":"表示中の画像数が指定と異なる",
     "download_button_missing":"通常の保存ボタンを一意に特定できない",
     "target_missing":"対象を確認できない",
@@ -69,12 +70,10 @@ def jobs(c,a,board=None):
             if not ID.fullmatch(j["boardId"]) or not SHA.fullmatch(j["sha256"]): continue
             if not isinstance(j["bytes"],int) or not 0<j["bytes"]<=MAX: continue
             if not isinstance(j["title"],str) or not 0<len(j["title"])<=120: continue
-            if not isinstance(j["conversation"],str) or not 0<len(j["conversation"])<=200: continue
-            if not isinstance(j["imageIndex"],int) or not isinstance(j["imageCount"],int) or not 0<=j["imageIndex"]<j["imageCount"]<=100: continue
+            index=j.get("imageIndex")
+            if index is not None and (type(index) is not int or not 0<=index<100): continue
             if not ID.fullmatch(item["id"]): continue
-            source=j.get("sourceUrl","")
-            if source and not re.fullmatch(r"https://(?:chatgpt\.com|chat\.openai\.com)/c/[A-Za-z0-9-]+/?",source): continue
-            out.append({**{k:j[k] for k in ("boardId","sha256","bytes","title","conversation","imageIndex","imageCount")},"sourceUrl":source,"id":item["id"]})
+            out.append({**{k:j[k] for k in ("boardId","sha256","bytes","title")},"imageIndex":index,"id":item["id"]})
         except (KeyError,ValueError,TypeError): continue
     return out[:32]
 def verified(path,root,expected_bytes,expected_sha):
