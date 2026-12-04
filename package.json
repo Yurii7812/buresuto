@@ -1,7 +1,7 @@
 {
   "name": "buresuto",
   "productName": "buresuto",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "buresuto(ブレスト。旧 ThinkDraw): ページが一つだけの無限キャンバスで考えを書き散らし、束ねて整理するアプリ",
   "main": "dist/main/main.js",
   "desktopName": "buresuto.desktop",
