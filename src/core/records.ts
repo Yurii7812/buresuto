@@ -1,3 +1,6 @@
+import { ROOT_ID } from "./types";
+import type { Vault } from "./vault";
+
 // 記録(日記・夢日記など)の名前と種類。画面に依らない部分
 export interface RecordKind {
   name: string;
@@ -60,4 +63,32 @@ export function parseDayGroup(title: string): { date: string; title: string } | 
 export function dayGroupTitle(date: string, title: string): string {
   const t = title.replace(/\s*\n\s*/g, " ").trim();
   return t ? `${date}-${t}` : date;
+}
+
+/**
+ * 日付グループか(名前が 2026-11-24 か 2026-11-24-題)。日付だけの名前は前の版と同じくどこにあっても日付グループ。
+ * 題の付いたものは、記録 › 年 › 月(2026-11)の下にあるときだけ(関係ない「2026-11-24-会議」などと混ぜない)
+ */
+export function isDayGroup(v: Vault, id: string): { date: string; title: string } | null {
+  const n = v.get(id);
+  if (n?.type !== "group" || id === ROOT_ID) return null;
+  const p = parseDayGroup(n.title);
+  if (!p) return null;
+  if (n.title.trim() === p.date) return p;
+  return v.parentsOf(id).some((g) => v.get(g)?.title === p.date.slice(0, 7)) ? p : null;
+}
+
+/** 日付グループを全部(同じ日に複数あれば全部) */
+export function dayGroups(v: Vault): { id: string; date: string; title: string }[] {
+  const out: { id: string; date: string; title: string }[] = [];
+  for (const n of v.nodes.values()) {
+    const d = isDayGroup(v, n.id);
+    if (d) out.push({ id: n.id, ...d });
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
+}
+
+export function preferredDay(v: Vault, list: ReturnType<typeof dayGroups>): string | null {
+  const under = list.find((d) => v.parentsOf(d.id).some((g) => v.get(g)?.title === d.date.slice(0, 7)));
+  return (under ?? list[0])?.id ?? null;
 }

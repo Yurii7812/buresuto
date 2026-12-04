@@ -86,15 +86,24 @@ test("スマホの画面: 入力はチャットにまとめ、PC のタスクを
   await expect(ph.locator(".tabs button")).toHaveText([/チャット/, /タスク/, /予定/, /カレンダー/]);
   await ph.evaluate(() => {
     const due = new Date().toLocaleDateString("sv-SE");
-    localStorage.setItem("pref:pcTasks", JSON.stringify([{ id: "a", text: "PC から届いたタスク", due, time: "10:00" }]));
+    localStorage.setItem("pref:pcTasks", JSON.stringify([
+      { id: "a", text: "PC から届いたタスク", due, time: "10:00" },
+      { id: "b", text: "今日のチェックリスト", days: [due] },
+      { id: "c", text: "古いタスク", due: "2000-01-01" },
+      { id: "d", text: "日付のないタスク" },
+    ]));
+    localStorage.setItem("pref:pcSchedule", JSON.stringify({ [due]: [{ id: "schedule", title: "今日の予定表", body: "11:00 予定表の時間" }] }));
   });
   await ph.locator('[data-t="pc-tasks"]').click();
   await expect(ph.locator("#pc-tasks-list")).toContainText("PC から届いたタスク");
+  await expect(ph.locator("#pc-tasks-list")).toContainText("今日のチェックリスト");
+  await expect(ph.locator("#pc-tasks-list")).not.toContainText(/古いタスク|日付のないタスク/);
   await ph.locator('[data-t="plan"]').click();
-  await expect(ph.locator("#plan-list")).toContainText("10:00");
+  await expect(ph.locator("#plan-list")).toContainText("11:00 予定表の時間");
   await ph.locator('[data-t="calendar"]').click();
   await expect(ph.locator("#cal-days .on")).toHaveCount(1);
   await expect(ph.locator("#cal-list")).toContainText("PC から届いたタスク");
+  await expect(ph.locator("#cal-list")).toContainText("今日の予定表");
 
   await ph.getByRole("button", { name: "設定と過去の記録" }).click();
   await ph.getByRole("button", { name: "過去のタスク", exact: true }).click();

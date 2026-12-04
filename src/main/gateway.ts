@@ -115,7 +115,7 @@ const server = new AiConnect(path.join(dir, "bin"), version, async (name, args) 
   if (name === "update_status") return updateStatus(home, null);
   if (!config.phoneToken) return failed;
   const base = `/phone/${config.phoneToken}`;
-  const r = name === "_phone_updates" ? await upstream(base + "/updates?" + new URLSearchParams({ since: String(args.since ?? "") }))
+  const r = name === "_phone_updates" ? await upstream(base + "/updates?" + new URLSearchParams({ since: String(args.since ?? ""), date: String(args.date ?? "") }))
     : name === "_phone_task_done" ? await upstream(base + "/done", post(args)) : null;
   return r?.status === 200 ? { text: r.text } : failed;
 }, () => {}, async (name, data) => {

@@ -151,6 +151,8 @@ main{flex:1;min-height:0;display:flex;flex-direction:column;position:relative}
 .pin-msg{background:none;border:0;font-size:15px;padding:4px;cursor:pointer}
 .agenda-row{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:center;border-bottom:1px solid var(--line);padding:10px;overflow-wrap:anywhere}
 .agenda-row input{width:20px;height:20px}.agenda-row time{color:var(--sub);font-size:12px}
+.schedule-note{margin:8px;padding:10px 12px;border:1px solid var(--line);border-radius:10px}
+.schedule-note h2{font-size:16px;margin:0 0 8px}.schedule-note div{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5}
 .calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;text-align:center;padding:8px}
 .calendar-grid button{padding:4px 0;min-height:34px}
 #p-memo .compose,#p-diary .compose,#p-notes .compose,#p-task .compose,.edtools{display:none}
@@ -393,7 +395,7 @@ $('#fmt-x').onclick = () => { $('#fmtsheet').hidden = true; };
 // ---- タブ
 const days = { memo: today(), diary: today(), task: today() };
 let tab = 'chat', kind = Native.pref('kind') || '日記', editing = null;
-const TITLES = { chat: 'チャット', memo: '雑記（前の記録）', diary: '日記', notes: 'ノート', edit: 'ノート', rec: '録音', files: '写真・ファイル', task: '過去のタスク', 'pc-tasks': 'タスク', plan: '今日の予定', calendar: 'カレンダー' };
+const TITLES = { chat: 'チャット', memo: '雑記（前の記録）', diary: '日記', notes: 'ノート', edit: 'ノート', rec: '録音', files: '写真・ファイル', task: '過去のタスク', 'pc-tasks': '今日のタスク', plan: '今日の予定', calendar: 'カレンダー' };
 const FULL = new Set(['edit']);   // 下のタブを隠す画面
 function show(t) {
   if (tab !== t && Object.hasOwn(days, t)) days[t] = today();
@@ -404,7 +406,7 @@ function show(t) {
   $('#b-stamp').style.visibility = t === 'memo' || t === 'diary' ? '' : 'hidden';
   draw();
 }
-$$('.tabs button').forEach(b => b.onclick = () => show(b.dataset.t));
+$$('.tabs button').forEach(b => b.onclick = () => { show(b.dataset.t); if (['plan', 'calendar'].includes(tab)) chatFlush(); });
 for (const k of Object.keys(days)) {
   $('#' + k + '-pick').addEventListener('change', e => { const v = e.target.value; if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return; days[k] = v; draw(); });
 }
@@ -565,12 +567,19 @@ async function chatFlush() {
       if (r.code !== 200) break;
       Native.setPref('taskDonePending', JSON.stringify(jget('taskDonePending', []).filter(x => x !== id)));
     }
-    const r = await http('GET', url + '/updates?since=' + encodeURIComponent(Native.pref('chatSince')), '');
+    const date = tab === 'calendar' ? calendarDay : today();
+    const query = new URLSearchParams({ since: Native.pref('chatSince'), date });
+    const r = await http('GET', url + '/updates?' + query, '');
     if (r.code === 200) {
-      const got = (JSON.parse(r.text || '{}').replies || []), rep = chatReplies(); let since = Native.pref('chatSince');
-      for (const x of got) { rep[x.id] = { dest: x.dest, reply: x.reply }; if (x.at > since) since = x.at; }
+      const { replies = [], tasks, schedule } = JSON.parse(r.text || '{}');
+      const rep = chatReplies(); let since = Native.pref('chatSince');
+      for (const x of replies) { rep[x.id] = { dest: x.dest, reply: x.reply }; if (x.at > since) since = x.at; }
       Native.setPref('chatReplies', JSON.stringify(rep)); Native.setPref('chatSince', since);
-      const tasks = JSON.parse(r.text || '{}').tasks;
+      if (schedule?.date === date && Array.isArray(schedule.notes)) {
+        const saved = jget('pcSchedule', {});
+        const previous = Object.entries(saved).filter(([day]) => day !== date).slice(-30);
+        Native.setPref('pcSchedule', JSON.stringify({ ...Object.fromEntries(previous), [date]: schedule.notes }));
+      }
       if (Array.isArray(tasks)) { Native.setPref('pcTasks', JSON.stringify(tasks)); scheduleTaskAlarms(tasks); }
     }
   } catch (e) { chatErr = String(e && e.message || e); }
@@ -591,21 +600,33 @@ function taskRows(tasks, empty) {
   return tasks.length ? tasks.map(t => `<label class="agenda-row"><input type="checkbox" data-task="${esc(t.id)}"><span>${esc(t.text)}</span><time>${esc([t.due, t.time].filter(Boolean).join(' '))}</time></label>`).join('')
     : `<div class="none">${empty}</div>`;
 }
+const tasksFor = (tasks, date) => tasks.filter(t => t.due ? t.due === date : t.days?.includes(date));
+const schedulesFor = date => jget('pcSchedule', {})[date] || [];
+function scheduleNotes(notes) {
+  return notes.map(n => {
+    const body = n.body.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/[ \t]+(?=\d{1,2}:\d{2}(?=[〜～ \t]))/g, '\n');
+    return `<article class="schedule-note"><h2>${esc(n.title)}</h2><div>${esc(body)}</div></article>`;
+  }).join('');
+}
 let calendarDay = today();
 function drawAgenda() {
   const tasks = agendaTasks();
   if (tab === 'pc-tasks') {
-    $('#pc-tasks-list').innerHTML = taskRows(tasks, '未完了のタスクはありません');
+    $('#pc-tasks-list').innerHTML = taskRows(tasksFor(tasks, today()), '今日の未完了タスクはありません');
     return;
   }
   if (tab === 'plan') {
-    $('#plan-list').innerHTML = taskRows(tasks.filter(t => t.due === today()), '今日が期限のタスクはありません');
+    const notes = jget('pcSchedule', {})[today()];
+    $('#plan-list').innerHTML = notes === undefined
+      ? '<div class="none">PCの予定表をまだ同期できていません</div>'
+      : scheduleNotes(notes) || '<div class="none">今日の予定表はありません</div>';
     return;
   }
   const month = calendarDay.slice(0, 7);
   const first = new Date(month + '-01T12:00:00');
   const count = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
-  const due = new Set(tasks.map(t => t.due));
+  const due = new Set([...tasks.flatMap(t => t.due ? [t.due] : t.days ?? []), ...Object.keys(jget('pcSchedule', {})).filter(date => schedulesFor(date).length)]);
   $('#cal-month').textContent = first.toLocaleDateString('ja-JP', { year: 'numeric', month: 'long' });
   const weekdays = [...'日月火水木金土'].map(day => `<span>${day}</span>`).join('');
   const blanks = '<span></span>'.repeat(first.getDay());
@@ -614,19 +635,20 @@ function drawAgenda() {
     return `<button class="chip${day === calendarDay ? ' on' : ''}" data-calendar="${day}" aria-pressed="${day === calendarDay}">${i + 1}${due.has(day) ? ' •' : ''}</button>`;
   });
   $('#cal-days').innerHTML = weekdays + blanks + buttons.join('');
-  $('#cal-list').innerHTML = taskRows(tasks.filter(t => t.due === calendarDay), 'この日が期限のタスクはありません');
+  $('#cal-list').innerHTML = scheduleNotes(schedulesFor(calendarDay)) + taskRows(tasksFor(tasks, calendarDay), 'この日の未完了タスクはありません');
 }
 function calendarMonth(delta) {
   const date = new Date(calendarDay.slice(0, 7) + '-01T12:00:00');
   date.setMonth(date.getMonth() + delta);
   calendarDay = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-01`;
   drawAgenda();
+  chatFlush();
 }
 $('#cal-prev').onclick = () => calendarMonth(-1);
 $('#cal-next').onclick = () => calendarMonth(1);
 $('#cal-days').onclick = e => {
   const day = e.target.closest('[data-calendar]')?.dataset.calendar;
-  if (day) { calendarDay = day; drawAgenda(); }
+  if (day) { calendarDay = day; drawAgenda(); chatFlush(); }
 };
 for (const list of ['#pc-tasks-list', '#plan-list', '#cal-list']) $(list).addEventListener('change', e => {
   const id = e.target.dataset.task;

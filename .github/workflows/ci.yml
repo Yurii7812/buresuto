@@ -21,8 +21,18 @@ jobs:
       - run: npx tsc --noEmit
       - run: npx vitest run
       - run: node build.mjs
+  test-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx vitest run test/aiconnect.test.ts test/updater.test.ts
   release:
-    needs: test
+    needs: [test, test-windows]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     permissions:
       contents: write

@@ -234,7 +234,8 @@ describe("入口(HTTP)", () => {
   });
 });
 
-describe("URL を変わらないようにする(ngrok)", () => {
+// この組み合わせでは /bin/sh のスクリプトを実行ファイルとして起動する。
+describe.skipIf(process.platform === "win32")("URL を変わらないようにする(ngrok、POSIX の代替実行ファイル)", () => {
   it("ngrok の鍵とドメインで開き、ngrok が出した URL が答えるまで待ってから見せる。fixed になる", async () => {
     const { writeFileSync, chmodSync, readFileSync } = await import("node:fs");
     const path = await import("node:path");

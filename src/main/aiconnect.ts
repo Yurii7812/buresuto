@@ -208,7 +208,8 @@ export class AiConnect {
     try {
       if (kind === "updates") {
         if (req.method !== "GET") return void send(405, { error: "GET only" });
-        const r = await this.exec("_phone_updates", { since: new URLSearchParams(query).get("since") ?? "" });
+        const params = new URLSearchParams(query);
+        const r = await this.exec("_phone_updates", { since: params.get("since") ?? "", date: params.get("date") ?? "" });
         return void send(r.isError ? 500 : 200, r.isError ? { error: r.text } : JSON.parse(r.text));
       }
       if (req.method !== "POST") return void send(405, { error: "POST only" });
