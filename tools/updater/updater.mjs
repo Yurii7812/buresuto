@@ -346,6 +346,18 @@ export async function update(d, cfg, opts = {}) {
   }
   if (verified) {
     d.rm(p.old);
+    // 独立した更新管理も、対応する検査済みソースがある場合だけ次回用に更新する。
+    const nextUpdater = path.join(p.app, "tools/updater/updater.mjs");
+    const managedUpdater = path.join(cfg.root, "updater/updater.mjs");
+    try {
+      if (d.exists(managedUpdater) && d.exists(nextUpdater)) {
+        const source = d.readText(nextUpdater);
+        if (source.includes('cmd === "update-dev"')) {
+          d.writeText(managedUpdater + ".tmp", source);
+          d.rename(managedUpdater + ".tmp", managedUpdater);
+        }
+      }
+    } catch (e) { say(`更新管理の更新に失敗: ${e.message}`); }
     return finish(d, cfg, { ...state, channel: opts.dev ? "dev" : "stable", installedSha: dec.sha }, { kind: "updated", reason: `${cur} → ${dec.tag} に更新しました`, from: cur, to: dec.tag });
   }
   say("新しい版が立ち上がらなかったので、前の版へ戻します");
