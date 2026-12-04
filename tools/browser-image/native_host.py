@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Local-only, hash-checked import of explicitly requested ordinary browser downloads."""
-import hashlib, json, os, pathlib, re, stat, struct, sys, urllib.request, urllib.parse
+import base64, hashlib, json, os, pathlib, re, stat, struct, sys, urllib.request, urllib.parse
 import fcntl
 
 HOME=pathlib.Path.home()
@@ -9,7 +9,10 @@ CONFIG=BASE/"config.json"
 APP_CONFIG=HOME/".config/buresuto/config.json"
 MAX=15*1024*1024
 PREFIX="BURESUTO_BROWSER_PENDING"
-ORIGIN="chrome-extension://okaegfiejoidinnbfgdaggkdagbegpml/"
+def extension_origin():
+    manifest=json.loads((pathlib.Path(__file__).resolve().parent/"extension/manifest.json").read_text())
+    digest=hashlib.sha256(base64.b64decode(manifest["key"],validate=True)).hexdigest()[:32]
+    return "chrome-extension://"+"".join(chr(97+int(c,16)) for c in digest)+"/"
 ID=re.compile(r"^[a-zA-Z0-9_-]{1,80}$")
 SHA=re.compile(r"^[a-f0-9]{64}$")
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -90,7 +93,7 @@ def execute(m):
         mark(a,j)
         return {"ok":True,"added":r.get("added",[]),"sha256":j["sha256"],"bytes":j["bytes"]}
 def main():
-    if len(sys.argv)<2 or sys.argv[1]!=ORIGIN: return
+    if len(sys.argv)<2 or sys.argv[1]!=extension_origin(): return
     while True:
         h=sys.stdin.buffer.read(4)
         if len(h)!=4: return

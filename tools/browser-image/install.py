@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """One-time local installation. Chrome extension is loaded by the user once."""
-import argparse, json, os, pathlib, re, shutil, subprocess
+import argparse, base64, hashlib, json, os, pathlib, re, shutil, subprocess
 p=argparse.ArgumentParser()
 p.add_argument("--queue",required=True)
 p.add_argument("--downloads")
@@ -25,9 +25,12 @@ shutil.copy2(source/"native_host.py",dest/"native_host.py")
 config=conf/"config.json"
 config.write_text(json.dumps({"queue":args.queue,"vault":str(pathlib.Path(a["lastFolder"]).resolve()),"downloads":str(downloads.resolve())}))
 config.chmod(0o600)
-m={"name":"jp.buresuto.browser_image","description":"BURESUTO hash-checked local browser image import","path":str(dest/"native_host.py"),"type":"stdio","allowed_origins":["chrome-extension://okaegfiejoidinnbfgdaggkdagbegpml/"]}
-for browser in ("google-chrome","chromium","google-chrome-beta","google-chrome-unstable"):
-    d=home/".config"/browser/"NativeMessagingHosts";d.mkdir(parents=True,exist_ok=True)
+key=json.loads((source/"extension/manifest.json").read_text())["key"]
+extension_id="".join(chr(97+int(c,16)) for c in hashlib.sha256(base64.b64decode(key,validate=True)).hexdigest()[:32])
+m={"name":"jp.buresuto.browser_image","description":"BURESUTO hash-checked local browser image import","path":str(dest/"native_host.py"),"type":"stdio","allowed_origins":["chrome-extension://"+extension_id+"/"]}
+browser_config=pathlib.Path(os.environ.get("XDG_CONFIG_HOME") or home/".config")
+for browser in ("google-chrome","chromium","google-chrome-beta","google-chrome-unstable","BraveSoftware/Brave-Browser","BraveSoftware/Brave-Browser-Beta","BraveSoftware/Brave-Browser-Nightly"):
+    d=browser_config/browser/"NativeMessagingHosts";d.mkdir(parents=True,exist_ok=True)
     (d/"jp.buresuto.browser_image.json").write_text(json.dumps(m))
-print("Chrome/Chromiumの chrome://extensions でデベロッパーモードを有効にし、次のフォルダを一度だけ「パッケージ化されていない拡張機能を読み込む」で選択:")
+print("Braveの brave://extensions または Chrome/Chromiumの chrome://extensions でデベロッパーモードを有効にし、次のフォルダを一度だけ「パッケージ化されていない拡張機能を読み込む」で選択:")
 print(dest/"extension")
