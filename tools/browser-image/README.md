@@ -18,3 +18,6 @@ sourceUrl が正確に分かる場合のみ、ChatGPTの通常の会話URLを追
 拡張機能は開いている対象会話を1つだけ選び、対象画像に通常保存ボタンが1つだけあるときに限りクリックする。ブラウザが通常の保存を完了し、会話referrer・サイズが一致する場合のみネイティブホストに渡す。ホストは指定されたダウンロードフォルダ内の通常ファイルをSHA-256・サイズ・PNG/JPEG形式で検査し、ローカルMCPへアップロード、保管ファイルのハッシュを再確認してからボードに追加する。既存画像は削除しない。拡張のアイコンに待機・問題・完了状態を表示。原本が異なる場合は保存しない。
 
 Braveは通常のDebianパッケージ版（Native Messaging登録先: `$XDG_CONFIG_HOME/BraveSoftware/Brave-Browser/NativeMessagingHosts`、未設定時は `~/.config`）を対象とします。Flatpak/Snap版は未検証です。
+
+### 診断
+拡張0.1.1以降は専用キューの BURESUTO_BROWSER_STATUS ノートへ固定の状態コードと時刻のみを記録する。ブラウザのタブURL、ファイル名、会話内容、認証情報は記録しない。接続状況が不明な場合、ローカル側は `python3 ~/.local/share/buresuto-browser/native_host.py --diagnose` で確認する。拡張機能の更新後は brave://extensions の再読み込みを一度実行する。診断成功は画像添付成功を意味しない。
