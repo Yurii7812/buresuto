@@ -1,5 +1,5 @@
 // Never read image URLs, cookies, page network requests or private ChatGPT APIs.
-// Only use a visible ordinary download control in a precisely identified open conversation.
+// Only use a visible ordinary download control in the active ChatGPT tab.
 const HOST = "jp.buresuto.browser_image";
 const native = (m) => chrome.runtime.sendNativeMessage(HOST,m);
 const origins = new Set(["https://chatgpt.com","https://chat.openai.com"]);
@@ -7,6 +7,11 @@ const conversationPath = (s) => {
   try { const u = new URL(s); return origins.has(u.origin) && /^\/c\/[a-zA-Z0-9-]+\/?$/.test(u.pathname) ? u.origin+u.pathname.replace(/\/$/,"") : null; }
   catch { return null; }
 };
+function activeChatTab(tabs) {
+  if(tabs.length!==1)return null;
+  const t=tabs[0];
+  return t.active&&!t.incognito&&conversationPath(t.url)?t:null;
+}
 const notify = async (msg, badge="", stage="unknown") => {
   await chrome.action.setBadgeText({text:badge});
   await chrome.action.setTitle({title:"BURESUTO: "+msg});
@@ -19,14 +24,18 @@ function downloadVisibleImage(job) {
   const messages = [...document.querySelectorAll('[data-message-author-role="assistant"]')];
   const groups = messages.map(m => {
     const imgs = [...m.querySelectorAll("img")].filter(i=>visible(i)&&i.naturalWidth>=256&&i.naturalHeight>=256);
-    const buttons = [...m.querySelectorAll("button, a[download]")].filter(b=>{
+    // ChatGPT may put image actions beside the message instead of inside it.
+    const turn=m.closest('article[data-testid^="conversation-turn-"], [data-testid^="conversation-turn-"]')||m;
+    const buttons = [...turn.querySelectorAll("button, a[download]")].filter(b=>{
       const label=(b.getAttribute("aria-label")||b.getAttribute("title")||b.textContent||"").trim().toLowerCase();
       return visible(b)&&!b.disabled&&b.getAttribute("aria-disabled")!=="true"&&labels.has(label);
     });
     return {imgs,buttons};
   }).filter(g=>g.imgs.length>0);
-  if(groups.length!==job.imageCount) return {ok:false,reason:"表示中の画像数が指定と異なる",stage:"image_count_mismatch"};
-  const g=groups[job.imageIndex];
+  // No conversation title or total-count requirement. Explicit index is zero-based;
+  // without one, use only the most recent assistant image message.
+  const g=groups[job.imageIndex ?? groups.length-1];
+  if(!g)return {ok:false,reason:"現在の会話に対象画像がありません",stage:"target_missing"};
   if(!g||g.imgs.length!==1||g.buttons.length!==1) return {ok:false,reason:"対象画像の通常ダウンロードボタンを一意に確認できない",stage:"download_button_missing"};
   // If the site/browser refuses this normal UI action, do not fall back to private URLs.
   g.buttons[0].click();
@@ -41,10 +50,8 @@ async function poll(){
     const jobs=result.jobs;
     if(!jobs.length){await notify("待機中","","idle");return;}
     const state=(await chrome.storage.local.get("attempts")).attempts||{};
-    const tabs=await chrome.tabs.query({url:["https://chatgpt.com/*","https://chat.openai.com/*"]});
+    const active=activeChatTab(await chrome.tabs.query({active:true,lastFocusedWindow:true}));
     for(const j of jobs){
-      const titleMatches=t=>t.title===j.conversation||t.title===j.conversation+" - ChatGPT"||t.title==="ChatGPT - "+j.conversation;
-      const matches=tabs.filter(t=>conversationPath(t.url)&&(j.sourceUrl?conversationPath(t.url)===conversationPath(j.sourceUrl):titleMatches(t)));
       const attempt=state[j.id];
       // Completed ordinary downloads only; verify actual local content in the native host.
       if(attempt){
@@ -57,8 +64,8 @@ async function poll(){
         await notify("通常の保存結果を確認中（拒否・不一致時は再試行しない）","!","download_unverified");
         continue;
       }
-      if(matches.length!==1){await notify("指定した会話が開かれていないか曖昧です","!","conversation_not_unique");continue;}
-      const t=matches[0];
+      if(!active){await notify("現在のタブでChatGPTの会話を開いてください","!","active_chat_missing");continue;}
+      const t=active;
       // Record the attempt before clicking, so service-worker restarts never repeat a download.
       state[j.id]={at:Date.now(),source:conversationPath(t.url)};
       await chrome.storage.local.set({attempts:state});
