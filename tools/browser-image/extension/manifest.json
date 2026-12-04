@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "BURESUTO 原画質保存",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "明示的に依頼した画像だけを通常のブラウザ保存機能からブレストへ取り込む。",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvYqDoMFSzpY7mkYoXUeomMN/3TAAVAoBY9aeXjrpgXx43eWAS+2PBD3xKMmemDXE7os712cH+1lBCQS6qKFNqmCk29qAxwycMPsyPd94N7Sr3OzeOJ3bjgkn7LNvYu1H/n3lRie8IT9Lfgy1nH8jEW5amU3J9UBjE5eBx6dAXaQSdp8TG0qgkRNrUAbLfDucW0Yd3D88gnxorgz9gSD5gsNcDaZ30fhPL4PRg3XsBwX5UABui8mGw75gPiRAVW7MW7RejnhsP6zZKUIy+r7+mBdSvd3lRZvpmT0xHoEudqJ2XUjmZleQ6HPvcrQlhuxCZR3NAzX0gCBcvOX6dnLjrQIDAQAB",
   "permissions": [

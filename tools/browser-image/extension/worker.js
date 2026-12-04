@@ -7,9 +7,11 @@ const conversationPath = (s) => {
   try { const u = new URL(s); return origins.has(u.origin) && /^\/c\/[a-zA-Z0-9-]+\/?$/.test(u.pathname) ? u.origin+u.pathname.replace(/\/$/,"") : null; }
   catch { return null; }
 };
-const notify = async (msg, badge="") => {
+const notify = async (msg, badge="", stage="unknown") => {
   await chrome.action.setBadgeText({text:badge});
   await chrome.action.setTitle({title:"BURESUTO: "+msg});
+  // Report only fixed diagnostic codes, never tab URLs, filenames or conversation text.
+  try { await native({op:"status",stage}); } catch {}
 };
 function downloadVisibleImage(job) {
   const visible = e => !!e.getClientRects().length && getComputedStyle(e).visibility !== "hidden" && getComputedStyle(e).display !== "none";
@@ -23,9 +25,9 @@ function downloadVisibleImage(job) {
     });
     return {imgs,buttons};
   }).filter(g=>g.imgs.length>0);
-  if(groups.length!==job.imageCount) return {ok:false,reason:"表示中の画像数が指定と異なる"};
+  if(groups.length!==job.imageCount) return {ok:false,reason:"表示中の画像数が指定と異なる",stage:"image_count_mismatch"};
   const g=groups[job.imageIndex];
-  if(!g||g.imgs.length!==1||g.buttons.length!==1) return {ok:false,reason:"対象画像の通常ダウンロードボタンを一意に確認できない"};
+  if(!g||g.imgs.length!==1||g.buttons.length!==1) return {ok:false,reason:"対象画像の通常ダウンロードボタンを一意に確認できない",stage:"download_button_missing"};
   // If the site/browser refuses this normal UI action, do not fall back to private URLs.
   g.buttons[0].click();
   return {ok:true};
@@ -37,7 +39,7 @@ async function poll(){
     const result=await native({op:"list"});
     if(!result.ok)throw Error(result.error);
     const jobs=result.jobs;
-    if(!jobs.length){await notify("待機中");return;}
+    if(!jobs.length){await notify("待機中","","idle");return;}
     const state=(await chrome.storage.local.get("attempts")).attempts||{};
     const tabs=await chrome.tabs.query({url:["https://chatgpt.com/*","https://chat.openai.com/*"]});
     for(const j of jobs){
@@ -50,12 +52,12 @@ async function poll(){
         for(const d of recent){
           if(d.incognito||conversationPath(d.referrer)!==attempt.source||d.fileSize!==j.bytes||!d.exists)continue;
           const r=await native({op:"import",id:j.id,filename:d.filename});
-          if(r.ok){delete state[j.id];await chrome.storage.local.set({attempts:state});await notify("原本保存完了","OK");return;}
+          if(r.ok){delete state[j.id];await chrome.storage.local.set({attempts:state});await notify("原本保存完了","OK","completed");return;}
         }
-        await notify("通常の保存結果を確認中（拒否・不一致時は再試行しない）","!");
+        await notify("通常の保存結果を確認中（拒否・不一致時は再試行しない）","!","download_unverified");
         continue;
       }
-      if(matches.length!==1){await notify("指定した会話が開かれていないか曖昧です","!");continue;}
+      if(matches.length!==1){await notify("指定した会話が開かれていないか曖昧です","!","conversation_not_unique");continue;}
       const t=matches[0];
       // Record the attempt before clicking, so service-worker restarts never repeat a download.
       state[j.id]={at:Date.now(),source:conversationPath(t.url)};
@@ -63,11 +65,11 @@ async function poll(){
       const [r]=await chrome.scripting.executeScript({target:{tabId:t.id},func:downloadVisibleImage,args:[j]});
       if(!r?.result?.ok){
         delete state[j.id];await chrome.storage.local.set({attempts:state});
-        await notify(r?.result?.reason||"対象を確認できない","!");continue;
+        await notify(r?.result?.reason||"対象を確認できない","!",r?.result?.stage||"target_missing");continue;
       }
-      await notify("通常の保存を開始しました","…");return;
+      await notify("通常の保存を開始しました","…","download_requested");return;
     }
-  }catch(e){await notify(String(e.message||e),"!");}finally{busy=false;}
+  }catch(e){await notify(String(e.message||e),"!","extension_error");}finally{busy=false;}
 }
 chrome.runtime.onInstalled.addListener(()=>{chrome.alarms.create("buresuto",{periodInMinutes:0.5});void poll();});
 chrome.runtime.onStartup.addListener(()=>{chrome.alarms.create("buresuto",{periodInMinutes:0.5});void poll();});

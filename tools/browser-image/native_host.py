@@ -2,6 +2,8 @@
 """Local-only, hash-checked import of explicitly requested ordinary browser downloads."""
 import base64, hashlib, json, os, pathlib, re, stat, struct, sys, urllib.request, urllib.parse
 import fcntl
+from datetime import datetime, timezone
+import time
 
 HOME=pathlib.Path.home()
 BASE=HOME/".config/buresuto-browser"
@@ -32,8 +34,33 @@ def call(a,name,args):
     r=res.get("result",{})
     if r.get("isError") or not r.get("content"): raise ValueError("BURESUTOの操作に失敗")
     return json.loads(r["content"][0]["text"])
-def jobs(c,a):
-    b=call(a,"read_board",{"board_id":c["queue"],"include_bodies":True})
+STAGES={
+    "host_connected":"ローカルホスト接続成功",
+    "idle":"保存指示なし",
+    "conversation_not_unique":"対象の会話を一意に特定できない",
+    "image_count_mismatch":"表示中の画像数が指定と異なる",
+    "download_button_missing":"通常の保存ボタンを一意に特定できない",
+    "target_missing":"対象を確認できない",
+    "download_requested":"通常のダウンロードを依頼済み",
+    "download_unverified":"通常のダウンロード結果を検証できない",
+    "completed":"原本の保存完了",
+    "extension_error":"拡張機能でエラー",
+}
+def report(c,a,stage,board=None):
+    if stage not in STAGES: raise ValueError("不正な診断状態")
+    if board is None: board=call(a,"read_board",{"board_id":c["queue"],"include_bodies":True})
+    matches=[i for i in board.get("items",[]) if i.get("type")=="note" and i.get("title")=="BURESUTO_BROWSER_STATUS"]
+    if len(matches)!=1: return
+    item=matches[0]
+    try: previous=json.loads(item.get("body","{}"))
+    except (TypeError,ValueError): previous={}
+    now=int(time.time())
+    if previous.get("stage")==stage and now-previous.get("timestamp",0)<300: return
+    if stage=="host_connected" and previous.get("stage") in STAGES and now-previous.get("timestamp",0)<300: return
+    body={"stage":stage,"description":STAGES[stage],"at":datetime.now(timezone.utc).isoformat(),"timestamp":now}
+    call(a,"update_items",{"updates":[{"id":item["id"],"body":json.dumps(body,ensure_ascii=False)}]})
+def jobs(c,a,board=None):
+    b=board if board is not None else call(a,"read_board",{"board_id":c["queue"],"include_bodies":True})
     out=[]
     for item in b.get("items",[]):
         if item.get("type")!="note" or item.get("title")!=PREFIX: continue
@@ -67,7 +94,13 @@ def mark(a,j):
     call(a,"update_items",{"updates":[{"id":j["id"],"title":"BURESUTO_BROWSER_DONE","body":json.dumps(j,ensure_ascii=False)}]})
 def execute(m):
     c,a=cfg()
-    if m.get("op")=="list": return {"ok":True,"jobs":jobs(c,a)}
+    if m.get("op")=="status":
+        report(c,a,m.get("stage"))
+        return {"ok":True}
+    if m.get("op")=="list":
+        b=call(a,"read_board",{"board_id":c["queue"],"include_bodies":True})
+        report(c,a,"host_connected",b)
+        return {"ok":True,"jobs":jobs(c,a,b)}
     if m.get("op")!="import": raise ValueError("操作が許可されていない")
     with (BASE/"import.lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
@@ -105,4 +138,17 @@ def main():
         except Exception as e: r={"ok":False,"error":str(e) if isinstance(e,ValueError) else "ローカル取り込みに失敗"}
         out=json.dumps(r,ensure_ascii=False).encode()
         sys.stdout.buffer.write(struct.pack("=I",len(out))+out);sys.stdout.buffer.flush()
-if __name__=="__main__": main()
+def diagnose():
+    try:
+        c,a=cfg()
+        b=call(a,"read_board",{"board_id":c["queue"],"include_bodies":True})
+        print("OK: ローカルホスト → BURESUTO")
+        print("保存待ち:",len(jobs(c,a,b)))
+        print("拡張ID:",extension_origin().split("/")[2])
+        print("この診断はブラウザ接続そのものは確認しません。")
+    except Exception as e:
+        print("NG: ローカルホスト → BURESUTO:",str(e) if isinstance(e,ValueError) else type(e).__name__)
+        sys.exit(1)
+if __name__=="__main__":
+    if sys.argv[1:]==["--diagnose"]: diagnose()
+    else: main()
