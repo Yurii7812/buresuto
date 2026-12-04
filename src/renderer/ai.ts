@@ -41,6 +41,10 @@ export class AiBridge {
     const v = this.vault();
     return {
       v,
+      recentReview: {
+        read: () => api().readApp("recent-items-review.txt"),
+        write: (at) => api().writeApp("recent-items-review.txt", at),
+      },
       size: (group, id) => {
         const c = this.canvas();
         const r = c && c.group === group ? c.rectOf(id) : undefined;

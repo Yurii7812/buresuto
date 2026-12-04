@@ -69,6 +69,7 @@ export class Vault {
   private lastWritten = new Map<string, string>();
   private undoStack: UndoEntry[] = [];
   private redoStack: UndoEntry[] = [];
+  private editSource: "human" | "ai" = "human";
   private txDepth = 0;
   private txBefore: Map<string, Snap> | null = null;
   private listeners = new Set<(ids: Set<string>) => void>();
@@ -213,6 +214,34 @@ export class Vault {
     }
   }
 
+  withEditSource<T>(source: "human" | "ai", fn: () => T): T {
+    const previous = this.editSource;
+    this.editSource = source;
+    try {
+      return fn();
+    } finally {
+      this.editSource = previous;
+    }
+  }
+
+  private recordEdit(node: TDNode, before: Snap, at: string): void {
+    const content: Record<string, { before: string; after: string }> = {};
+    for (const field of ["title", "body"] as const) {
+      const oldText = before?.[field] ?? "";
+      if (oldText !== node[field]) content[field] = { before: oldText.slice(0, 1000), after: node[field].slice(0, 1000) };
+    }
+    const edits = node.extra.recentEdits as Record<string, unknown> | undefined;
+    node.updated = at;
+    node.extra = {
+      ...node.extra,
+      ...(!before ? { createdBy: this.editSource } : {}),
+      recentEdits: {
+        ...edits,
+        [this.editSource]: { at, kind: before ? "updated" : "created", content },
+      },
+    };
+  }
+
   private commitTx(): void {
     const before = this.txBefore!;
     this.txBefore = null;
@@ -225,7 +254,7 @@ export class Vault {
         before.delete(id);
         continue;
       }
-      if (cur) cur.updated = t;
+      if (cur) this.recordEdit(cur, b ?? null, t);
       after.set(id, cur ? cloneNode(cur) : null);
       if (cur) this.index.update(id, cur);
     }
@@ -284,8 +313,9 @@ export class Vault {
   setBody(id: string, body: string): void {
     const n = this.nodes.get(id);
     if (!n || n.body === body) return;
+    const before = { ...n };
     n.body = body;
-    n.updated = this.now();
+    this.recordEdit(n, before, this.now());
     this.setRaw(id, n);
     this.emit();
   }
