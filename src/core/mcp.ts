@@ -41,6 +41,7 @@ async function one(m: Rpc, exec: ToolExec, version: string): Promise<unknown | n
           description: t.description,
           inputSchema: t.inputSchema,
           annotations: { readOnlyHint: !!t.readOnly, destructiveHint: t.name === "delete_items" },
+          ...(t._meta ? { _meta: t._meta } : {}),
         })),
       });
     case "tools/call": {

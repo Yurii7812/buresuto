@@ -4,6 +4,8 @@ import { cpSync, existsSync, watch, type FSWatcher, promises as fs } from "node:
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import { atomicWrite, FsVaultIO } from "./fsio";
+import { saveOriginalImage } from "./original-image";
+import type { OriginalImageInput } from "../core/aitools";
 import { DEFAULT_OCR, makeEngines, type OcrSettings } from "./ocr";
 import { DEFAULT_CROP, PaperStore, type CropSettings } from "./paperio";
 import { ShareServer } from "./share";
@@ -361,6 +363,7 @@ function registerIpc(): void {
     const w = aiWaiting.get(r.id);
     if (w) (aiWaiting.delete(r.id), w({ text: r.text, isError: r.isError }));
   });
+  ipcMain.handle("ai:fetchOriginalImage", (_e, file: OriginalImageInput) => saveOriginalImage(needIO(), file, net.fetch));
   /** AI が渡した URL の画像を取ってきて添付にする */
   ipcMain.handle("ai:fetchImage", async (_e, url: string) => {
     // data: URL(AI が画像をそのまま渡した。data:image/png;base64,… の後ろに #name=名前)

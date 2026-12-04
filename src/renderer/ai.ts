@@ -64,6 +64,7 @@ export class AiBridge {
       },
       labelSize: (label, size) => ({ w: textWidth(label, size) + 14, h: size * 1.2 + 6 }),
       fetchImage: (url) => api().aiFetchImage(url),
+      fetchOriginalImage: (file) => api().aiFetchOriginalImage(file),
     };
   }
 

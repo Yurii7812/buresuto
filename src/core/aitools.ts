@@ -12,6 +12,19 @@ import { addInboxMessage, inboxBoard, inboxEntries, inboxReplies, markInboxDone 
 import { LINK_KINDS, ROOT_ID, type LinkKind, type TDNode } from "./types";
 import type { Vault } from "./vault";
 
+export interface OriginalImageInput {
+  downloadUrl: string;
+  mimeType?: string;
+  expectedBytes?: number;
+  expectedSha256?: string;
+}
+
+export interface VerifiedImage {
+  rel: string;
+  bytes: number;
+  sha256: string;
+}
+
 export interface AiHost {
   v: Vault;
   recentReview?: { read(): Promise<string | null>; write(at: string): Promise<void> };
@@ -20,6 +33,7 @@ export interface AiHost {
   labelSize?(text: string, size: number): { w: number; h: number };
   /** URL の画像を取ってきて添付にする。保管フォルダの中の場所(assets/…)を返す */
   fetchImage(url: string): Promise<{ rel: string; name: string }>;
+  fetchOriginalImage?(input: OriginalImageInput): Promise<VerifiedImage>;
 }
 
 export const COLOR_NAMES = ["", "red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"];
@@ -32,7 +46,8 @@ export const AI_INSTRUCTIONS = `BURESUTO is the user's note app: an infinite-can
 - Colors 1-8 = red, orange, yellow, green, teal, blue, purple, pink. "fill" is the background color of the text; the user marks genre/category headings with fill 4 (green) and the main hub with fill 1 (red). "color" is the text color.
 - The user writes in Japanese. Write new content in Japanese unless asked otherwise.
 - Before working, find and read the board titled "AI操作マニュアル" (the user's own rules for AI; search for it). Keep the user's words ("私:") apart from your own notes, link new records to related old ones, and never delete a record because it later turns out wrong: add a correction node instead.
-- Pictures you made yourself (charts, collages): put them on a board with add_items image_base64 (small) or, for big ones when you can send HTTP requests, upload the bytes to POST <this server URL, /mcp/ replaced by /upload/>?name=x.png and pass the returned "asset" as image_asset. Say so honestly if neither is possible; do not claim the image was added.
+- For ChatGPT-generated images the user asks to put in BURESUTO, use attach_original_image with the original file supplied by ChatGPT. If the original is unavailable, report that. Never substitute a preview, resize, re-encode, or invent a file URL.
+- For other images, use add_items with image_url or image_base64, or upload the bytes to POST <this server URL, /mcp/ replaced by /upload/>?name=x.png and pass the returned "asset" as image_asset.
 - If the user says "BURESUTOの修正をやっておいて" (or "ブレストの修正やっといて"): open the board titled "BURESUTOの修正" (the user's change-request board; "BURESUTO" is an older name) and read its node "AI向け：ここから読む". Do the red "修正N" items that are not yet grouped (a "修正N" board means done), lowest number first. Write what you did in a brown (fill 2) child node starting with "AIの対応:". Whether an item counts as done is the user's decision.
 - For recent writing, use recent_items. Advance the review checkpoint with mark_recent_items_seen only after reviewing all pages.
 - Start with read_overview for the target board, or root if unknown. Search related records with alternatives, a small limit, and compact: true. Read only relevant items. Use list_boards for a whole-vault inventory.
@@ -53,7 +68,7 @@ type Json = Record<string, unknown>;
 const S = (d: string) => ({ type: "string", description: d });
 const N = (d: string) => ({ type: "number", description: d });
 
-export const AI_TOOLS: { name: string; description: string; inputSchema: Json; readOnly?: boolean }[] = [
+export const AI_TOOLS: { name: string; description: string; inputSchema: Json; readOnly?: boolean; _meta?: Json }[] = [
   {
     name: "list_boards",
     description: "List all boards (groups) as a tree: id, title, number of items. Start here to find where things are.",
@@ -94,6 +109,28 @@ export const AI_TOOLS: { name: string; description: string; inputSchema: Json; r
     readOnly: true,
   },
   {
+    name: "attach_original_image",
+    description: "Save an original ChatGPT-generated PNG or JPEG (up to 15 MiB) to a board using the host-provided file. Returns the item ID, verified byte count and SHA-256. Resending the same file to the same board reuses its item. Never pass a preview or recreate a file.",
+    _meta: { "openai/fileParams": ["image_file"] },
+    inputSchema: { type: "object", properties: {
+      board_id: S("destination board id"),
+      title: S("image caption"),
+      image_file: {
+        type: "object",
+        properties: {
+          download_url: S("ChatGPT temporary original file URL"),
+          file_id: S("ChatGPT file ID"),
+          mime_type: S("ChatGPT file MIME type"),
+          file_name: S("original file name"),
+        },
+        required: ["download_url", "file_id"],
+        additionalProperties: false,
+      },
+      expected_bytes: N("independently known original byte count, if available"),
+      expected_sha256: S("independently known original SHA-256, if available"),
+    }, required: ["board_id", "image_file"] },
+  },
+  {
     name: "add_items",
     description:
       "Add items (and lines) to a board in one step. Each item may have a `key` so lines and `inside` can refer to it before it has an id. " +
@@ -115,7 +152,7 @@ export const AI_TOOLS: { name: string; description: string; inputSchema: Json; r
               fill: N("background color 1-8 (4 = green for genre headings)"),
               color: N("text color 1-8"),
               image_url: S("http(s) URL of an image to download and show (a data: URL also works)"),
-              image_base64: S("the image itself, base64 (png/jpeg/gif/webp/svg; with or without the data:image/…;base64, prefix; max 15MB decoded). Use it for an image you generated. Keep it small (downscale / JPEG) because the whole text goes through the call"),
+              image_base64: S("the image itself, base64 (png/jpeg/gif/webp/svg; with or without the data:image/…;base64, prefix; max 15MB decoded). Use attach_original_image when ChatGPT supplies a generated original"),
               image_asset: S("an image already uploaded to the vault: the \"asset\" path returned by POST <this server's URL with /mcp/ replaced by /upload/>?name=file.png (raw image bytes as the body). Best for big images when you can make HTTP requests"),
               image_name: S("file name / caption for image_base64 or image_asset (e.g. juzu.png)"),
               inside: S("put this item inside another board instead: a key of a new board item, or an existing board id"),
@@ -454,6 +491,8 @@ async function run(host: AiHost, name: string, a: Json): Promise<{ out: unknown;
       need(n, `item not found: ${a.id}`);
       return { out: { ...brief(v, n!), body: n!.body, fill: n!.fill ?? 0, color: n!.color, file: n!.file, lines_out: n!.links, lines_in: v.backlinksOf(n!.id) } };
     }
+    case "attach_original_image":
+      return attachOriginalImage(host, a);
     case "add_items":
       return addItems(host, a);
     case "update_items": {
@@ -679,6 +718,38 @@ function tidyBoard(host: AiHost, b: string, only: Set<string> | null): number {
   const pos = mv.map((i) => ({ id: i.id, ...(moves.get(i.id) ?? { x: i.r.x, y: i.r.y }) })).filter((p, k) => p.x !== Math.round(mv[k].r.x) || p.y !== Math.round(mv[k].r.y));
   if (pos.length) host.v.move(b, pos);
   return pos.length;
+}
+
+async function attachOriginalImage(host: AiHost, a: Json): Promise<{ out: unknown; changed?: string }> {
+  const v = host.v;
+  const board = boardOf(v, a.board_id);
+  const file = a.image_file as Json | undefined;
+  const downloadUrl = str(file?.download_url);
+  if (!downloadUrl || !str(file?.file_id)) throw new ToolError("ChatGPT did not supply an original file reference");
+  const expectedBytes = num(a.expected_bytes);
+  const expectedSha256 = str(a.expected_sha256);
+  need(a.expected_bytes === undefined || (expectedBytes !== undefined && Number.isSafeInteger(expectedBytes) && expectedBytes > 0), "invalid expected_bytes");
+  need(a.expected_sha256 === undefined || (expectedSha256 && /^[0-9a-f]{64}$/i.test(expectedSha256)), "invalid expected_sha256");
+  if (!host.fetchOriginalImage) throw new ToolError("original image attachment is unavailable");
+  const { rel, bytes, sha256 } = await host.fetchOriginalImage({
+    downloadUrl, mimeType: str(file?.mime_type), expectedBytes, expectedSha256,
+  });
+  boardOf(v, board);
+  // Recheck after fetching so simultaneous calls for the same file reuse one node.
+  const existing = v.itemsOf(board).find(({ id }) => v.get(id)?.file === rel);
+  if (existing) return { out: { id: existing.id, asset: rel, bytes, sha256, reused: true } };
+  const id = v.withEditSource("ai", () => v.tx(() => {
+    const e = extent(host, board);
+    const n = v.create({
+      type: "text", group: board, file: rel, x: e.x1 + 80, y: e.y0,
+      title: str(a.title)?.trim() || str(file?.file_name) || "生成画像",
+    });
+    v.setExtra(n.id, { originalImage: { bytes, sha256 } });
+    putLink(v, board, n.id, "line");
+    tidyBoard(host, board, new Set([n.id]));
+    return n.id;
+  }));
+  return { out: { id, asset: rel, bytes, sha256, reused: false }, changed: "画像1個" };
 }
 
 async function addItems(host: AiHost, a: Json): Promise<{ out: unknown; changed?: string }> {
