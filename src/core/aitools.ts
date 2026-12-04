@@ -6,6 +6,8 @@ import { estimateTidyLabel, tidyLayout, TIDY_DEFAULTS, type TidyItem } from "./t
 import { packIslands } from "./pack";
 import { newVersion } from "./versions";
 import { addTask, collectTasks, setTaskDone } from "./tasks";
+import { phoneSchedule, phoneTasks } from "./phoneagenda";
+import { parseDayGroup } from "./records";
 import { addInboxMessage, inboxBoard, inboxEntries, inboxReplies, markInboxDone } from "./inbox";
 import { LINK_KINDS, ROOT_ID, type LinkKind, type TDNode } from "./types";
 import type { Vault } from "./vault";
@@ -136,6 +138,18 @@ export const AI_TOOLS: { name: string; description: string; inputSchema: Json; r
       },
       required: ["board_id"],
     },
+  },
+  {
+    name: "recent_items",
+    description: "List recently created or updated items with timestamps, current content and boards. Historical editor identity and earlier changes are not recorded.",
+    readOnly: true,
+    inputSchema: { type: "object", properties: {
+      since: S("ISO timestamp, inclusive"),
+      until: S("ISO timestamp, inclusive"),
+      order: { type: "string", enum: ["created", "updated"] },
+      limit: N("maximum items, up to 100"),
+      offset: N("pagination offset"),
+    } },
   },
   {
     name: "update_status",
@@ -297,6 +311,22 @@ export async function runAiTool(host: AiHost, name: string, args: Json): Promise
 async function run(host: AiHost, name: string, a: Json): Promise<{ out: unknown; changed?: string }> {
   const v = host.v;
   switch (name) {
+    case "recent_items": {
+      const order = a.order === "created" ? "created" : "updated";
+      const since = str(a.since), until = str(a.until);
+      if (since) need(Number.isFinite(Date.parse(since)), "invalid since timestamp");
+      if (until) need(Number.isFinite(Date.parse(until)), "invalid until timestamp");
+      const limit = Math.max(1, Math.min(100, Math.trunc(num(a.limit) ?? 30)));
+      const offset = Math.max(0, Math.trunc(num(a.offset) ?? 0));
+      const items = [...v.nodes.values()].filter(n => n.id !== ROOT_ID && Number.isFinite(Date.parse(n[order])))
+        .filter(n => (!since || Date.parse(n[order]) >= Date.parse(since)) && (!until || Date.parse(n[order]) <= Date.parse(until)))
+        .sort((a, b) => Date.parse(b[order]) - Date.parse(a[order]) || a.id.localeCompare(b.id));
+      return { out: { items: items.slice(offset, offset + limit).map(n => ({
+        id: n.id, type: typeName(n), title: n.title, body: n.body, created: n.created, updated: n.updated,
+        boards: v.parentsOf(n.id).map(id => ({ id, title: v.get(id)?.title ?? "" })),
+      })), ...(offset + limit < items.length ? { next_offset: offset + limit } : {}),
+      editor_identity: "unavailable", change_history: "unavailable" } };
+    }
     case "list_boards": {
       const seen = new Set<string>();
       const walk = (id: string): Json => {
@@ -522,8 +552,9 @@ async function run(host: AiHost, name: string, a: Json): Promise<{ out: unknown;
     }
     case "_phone_updates": {
       // 返事と、まだのタスク(スマホはこの一覧で置き換える)
-      const tasks = collectTasks(v).filter((t) => !t.done).map((t) => ({ id: t.id, text: t.text, ...(t.due ? { due: t.due } : {}), ...(t.time ? { time: t.time } : {}), list: t.noteTitle }));
-      return { out: { replies: inboxReplies(v, str(a.since) ?? ""), tasks } };
+      const date = str(a.date);
+      const schedule = date && parseDayGroup(date)?.date === date ? { date, notes: phoneSchedule(v, date) } : undefined;
+      return { out: { replies: inboxReplies(v, str(a.since) ?? ""), tasks: phoneTasks(v, collectTasks(v)), schedule } };
     }
     case "_phone_task_done": {
       const ok = setTaskDone(v, str(a.id) ?? "", a.done !== false);

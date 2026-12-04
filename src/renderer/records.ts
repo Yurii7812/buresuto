@@ -8,8 +8,8 @@ import { T } from "./strings";
 import { askText, h, toast } from "./ui";
 import { openTasks, toggleTask } from "./mdschema";
 
-export { cleanKind, DEFAULT_KINDS, KINDS_FILE, parseKinds, parseRecordTitle, withDescendants, type RecordKind } from "../core/records";
-import { cleanKind, parseDayGroup, parseRecordTitle, withDescendants, type RecordKind } from "../core/records";
+export { cleanKind, dayGroups, isDayGroup, DEFAULT_KINDS, KINDS_FILE, parseKinds, parseRecordTitle, withDescendants, type RecordKind } from "../core/records";
+import { cleanKind, dayGroups, isDayGroup, preferredDay, parseRecordTitle, withDescendants, type RecordKind } from "../core/records";
 import { allTags, tagged, tagsIn } from "../core/tags";
 
 export interface RecordEntry {
@@ -20,34 +20,6 @@ export interface RecordEntry {
   sub: string; // 名前の「好きな題」の所
   type: "note" | "group" | "day";
   preview: string;
-}
-
-/**
- * 日付グループか(名前が 2026-11-24 か 2026-11-24-題)。日付だけの名前は前の版と同じくどこにあっても日付グループ。
- * 題の付いたものは、記録 › 年 › 月(2026-11)の下にあるときだけ(関係ない「2026-11-24-会議」などと混ぜない)
- */
-export function isDayGroup(v: Vault, id: string): { date: string; title: string } | null {
-  const n = v.get(id);
-  if (n?.type !== "group" || id === ROOT_ID) return null;
-  const p = parseDayGroup(n.title);
-  if (!p) return null;
-  if (n.title.trim() === p.date) return p;
-  return v.parentsOf(id).some((g) => v.get(g)?.title === p.date.slice(0, 7)) ? p : null;
-}
-
-/** 日付グループを全部(同じ日に複数あれば全部) */
-export function dayGroups(v: Vault): { id: string; date: string; title: string }[] {
-  const out: { id: string; date: string; title: string }[] = [];
-  for (const n of v.nodes.values()) {
-    const d = isDayGroup(v, n.id);
-    if (d) out.push({ id: n.id, ...d });
-  }
-  return out.sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
-}
-
-function preferredDay(v: Vault, list: ReturnType<typeof dayGroups>): string | null {
-  const under = list.find((d) => v.parentsOf(d.id).some((g) => v.get(g)?.title === d.date.slice(0, 7)));
-  return (under ?? list[0])?.id ?? null;
 }
 
 /** その日の日付グループ(月のグループの下にあるものを先に) */

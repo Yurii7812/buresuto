@@ -83,7 +83,8 @@ describe("スマホの入口(HTTP)", () => {
       expect(await r.json()).toEqual({ ok: true, id: "m1" });
       expect(calls[0][0]).toBe("_phone_send");
       expect(calls[0][1].file).toBe("assets/a.png");
-      expect((await fetch(base + "/phone/PHONEkey/updates?since=x")).status).toBe(200);
+      expect((await fetch(base + "/phone/PHONEkey/updates?since=x&date=2026-12-04")).status).toBe(200);
+      expect(calls[1]).toEqual(["_phone_updates", { since: "x", date: "2026-12-04" }]);
       expect((await fetch(base + "/phone/AIkey/send", { method: "POST", body: "{}" })).status).toBe(404);
       expect((await fetch(base + "/phone/wrong/updates")).status).toBe(404);
     } finally {
@@ -122,4 +123,25 @@ describe("タスク(修正25 の 3 段目)", () => {
     expect((await call("_phone_updates", {})).json.tasks.map((x: { text: string }) => x.text)).toEqual(["本を返す"]);
     expect((await call("task_add", { text: "x", due: "12/5" })).isError).toBe(true);
   });
+});
+
+it("スマホには選んだ日の予定表と、期限のないタスクの日付を返す", async () => {
+  const day = "2026-12-04";
+  const group = v.create({ type: "group", title: day, group: ROOT_ID, x: 0, y: 0 }).id;
+  const branch = v.create({ type: "text", title: "予定", group, x: 0, y: 0 }).id;
+  const plans = v.create({ type: "group", title: "今日の予定とチェックリスト", group, x: 0, y: 0 }).id;
+  v.addLink(branch, plans);
+  const note = v.create({ type: "note", title: day + "の時間割", group: plans, body: "10:00 散歩", x: 0, y: 0 }).id;
+  const other = v.create({ type: "note", title: "2026-12-03の時間割", group: plans, body: "過去の予定", x: 0, y: 0 }).id;
+  v.create({ type: "note", kind: "check", title: "今日のチェックリスト", group: plans, body: "- [ ] 散歩\n- [ ] 期限付き 📅2026-12-05", x: 0, y: 0 });
+  addTask(v, "日付なし");
+  const { schedule, tasks } = (await call("_phone_updates", { date: day })).json;
+  expect(schedule).toEqual({ date: day, notes: [{ id: note, title: day + "の時間割", body: "10:00 散歩" }] });
+  expect(tasks).toEqual(expect.arrayContaining([
+    expect.objectContaining({ text: "散歩", days: [day] }),
+    expect.objectContaining({ text: "期限付き", due: "2026-12-05" }),
+    expect.objectContaining({ text: "日付なし", days: [] }),
+  ]));
+  expect(v.get(other)?.body).toBe("過去の予定");
+  expect((await call("_phone_updates", { date: "2026-02-31" })).json.schedule).toBeUndefined();
 });
