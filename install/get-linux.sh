@@ -65,27 +65,9 @@ rm -rf "$NEW/.git"
 [ -d "$APP" ] && mv "$APP" "$OLD"
 mv "$NEW" "$APP"; rm -rf "$OLD"; cd "$APP"
 # ---- 起動コマンド
-cat > "$LAUNCH" <<'LAUNCHER'
-#!/bin/sh
-set -eu
-ROOT="${BURESUTO_ROOT:-$HOME/.local/share/buresuto}"
-APP="$ROOT/src"
-if [ -d "$ROOT/node/bin" ]; then PATH="$ROOT/node/bin:$PATH"; export PATH; fi
-case "${1:-}" in
-  --update)
-    if [ -f "$APP/tools/updater/updater.mjs" ] && [ ! -e "$APP/.git" ]; then exec node "$APP/tools/updater/updater.mjs" update --now; fi
-    if [ -f "$APP/install/get-linux.sh" ]; then exec sh "$APP/install/get-linux.sh"; fi
-    exec sh -c 'curl -fsSL https://raw.githubusercontent.com/Yurii7812/buresuto/main/install/bootstrap.sh | sh' ;;
-  --version) exec node -p 'require(process.argv[1]).version' "$APP/package.json" ;;
-  --help|-h) printf '%s\n' 'buresuto             アプリを起動' 'buresuto --update    最新版に更新' 'buresuto --version   バージョンを表示'; exit 0 ;;
-esac
-[ -x "$APP/node_modules/electron/dist/electron" ] || {
-  echo "アプリが見つかりません。次の 1 行で、入れ直してください:" >&2
-  echo "  curl -fsSL https://raw.githubusercontent.com/Yurii7812/buresuto/main/install/bootstrap.sh | sh" >&2
-  exit 1
-}
-exec "$APP/node_modules/electron/dist/electron" "$APP" "$@"
-LAUNCHER
+mkdir -p "$ROOT/updater"
+install -m 600 "$APP/tools/updater/updater.mjs" "$ROOT/updater/updater.mjs"
+install -m 755 "$APP/install/managed-launcher.sh" "$LAUNCH"
 chmod +x "$LAUNCH"
 ln -sf "$LAUNCH" "$BIN/BURESUTO"
 # 古い配布版から更新した場合も、既存のショートカットから起動できるようにする。
