@@ -85,3 +85,8 @@ npm run typecheck
 | `src/decks/` | デッキ(いまはタロットのみ)。デッキごとにカード定義・意味・スプレッドを持つ |
 | `assets/decks/tarot/` | カードの画像(出所は [docs/CREDITS.md](docs/CREDITS.md)) |
 | `docs/DECISIONS.md` | SPEC に無い細部で、実装のときに決めたこと |
+
+### Linux: リリースを待たずに開発版を更新する
+- `buresuto --update-dev`: main のコミットIDで更新を判定し、GitHub CI の test / test-windows が成功したコミットだけを取得。ローカルでも型検査・単体試験・ビルドを行い、バックアップ・正常終了・起動確認・失敗時の旧版復帰は通常更新と同じ。release の全OSビルド・公開は不要。
+- `buresuto --update`: 安定版へ切り替える（古いバージョンへのダウングレードはしない）。開発版使用中は常駐の安定版監視が勝手に上書きしない。
+- 既存の管理インストールでは、初回のみ検査済みのソースから `sh install/enable-dev-update.sh` を実行する。自動更新サービスが動いている場合は更新処理がないことを確認し、停止してから実行する。元ランチャーは .before-dev に保存される。

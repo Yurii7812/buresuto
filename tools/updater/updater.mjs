@@ -55,12 +55,12 @@ export function isNewer(a, b) {
 }
 
 /** 最新の Releases と、そのコミットの検査から、入れてよい版か。{ ok, reason, tag?, sha? } */
-export function decideRelease(rel, checks, cfg, current) {
+export function decideRelease(rel, checks, cfg, current, allowSame = false) {
   if (!rel || !rel.tag_name) return { ok: false, reason: "Releases に版がありません" };
   if (rel.draft || rel.prerelease) return { ok: false, reason: `${rel.tag_name} は下書き・先行版です` };
   if (!parseVersion(rel.tag_name)) return { ok: false, reason: `${rel.tag_name} は、v0.3.1 の形の版ではありません` };
   if (cfg.requireAuthor && !(cfg.allowedAuthors ?? [cfg.owner]).includes(rel.author?.login)) return { ok: false, reason: `${rel.tag_name} を公開したのは ${rel.author?.login ?? "不明な人"} で、許した人(${(cfg.allowedAuthors ?? [cfg.owner]).join("・")})ではありません` };
-  if (!isNewer(rel.tag_name, current)) return { ok: false, reason: `${rel.tag_name} は、今の版(${current})より新しくありません`, tag: rel.tag_name, same: true };
+  if (!isNewer(rel.tag_name, current) && !(allowSame && rel.tag_name.replace(/^v/, "") === current)) return { ok: false, reason: `${rel.tag_name} は、今の版(${current})より新しくありません`, tag: rel.tag_name, same: true };
   const runs = checks?.check_runs ?? [];
   if (!runs.length) return { ok: false, reason: `${rel.tag_name} のコミットに、検査の結果がまだありません(検査が終わるのを待ちます)`, tag: rel.tag_name, waiting: true };
   const pending = runs.filter((r) => r.status !== "completed");
@@ -183,7 +183,7 @@ export function currentVersion(d, cfg) {
 }
 
 /** 新しい版があるか(何も変えない) */
-export async function check(d, cfg) {
+export async function check(d, cfg, allowSame = false) {
   const cur = currentVersion(d, cfg);
   const rel = await d.api(`/repos/${cfg.owner}/${cfg.repo}/releases/latest`);
   // タグが指すコミットを、名前でなく、中身(sha)で取る(あとで取った物と照らし合わせる)
@@ -191,8 +191,28 @@ export async function check(d, cfg) {
   let sha = ref.object?.sha;
   if (ref.object?.type === "tag") sha = (await d.api(`/repos/${cfg.owner}/${cfg.repo}/git/tags/${sha}`)).object?.sha;
   const checks = await d.api(`/repos/${cfg.owner}/${cfg.repo}/commits/${sha}/check-runs?per_page=100`);
-  const dec = decideRelease(rel, checks, cfg, cur ?? "0.0.0");
+  const dec = decideRelease(rel, checks, cfg, cur ?? "0.0.0", allowSame);
   return { ...dec, sha: dec.ok ? sha : undefined, current: cur };
+}
+
+/** main の検査済みコミットだけを対象とする。release のビルド・公開は待たない。 */
+export async function checkDev(d, cfg) {
+  const p = paths(cfg);
+  const cur = currentVersion(d, cfg);
+  const commit = await d.api(`/repos/${cfg.owner}/${cfg.repo}/commits/main`);
+  const sha = commit.sha;
+  if (!/^[a-f0-9]{40}$/.test(sha ?? "")) throw new Error("main のコミットIDが不正です");
+  const tag = `main@${sha.slice(0, 8)}`;
+  const installed = path.join(p.app, ".prepared");
+  if (d.exists(installed) && d.readText(installed).trim() === sha) return { ok: false, same: true, current: cur, tag, reason: "同じコミットが既に入っています" };
+  const checks = await d.api(`/repos/${cfg.owner}/${cfg.repo}/commits/${sha}/check-runs?per_page=100`);
+  const runs = checks?.check_runs ?? [];
+  for (const name of ["test", "test-windows"]) {
+    const run = runs.find(r => r.name === name && r.app?.slug === "github-actions" && r.head_sha === sha);
+    if (!run || run.status !== "completed") return { ok: false, waiting: true, tag, reason: `${tag}: ${name} の検査が未完了です` };
+    if (run.conclusion !== "success") return { ok: false, tag, reason: `${tag}: ${name} の検査に失敗しています` };
+  }
+  return { ok: true, tag, sha, current: cur, reason: `${tag}: main の検査が成功しています(リリース不要)` };
 }
 
 function finish(d, cfg, state, result) {
@@ -215,7 +235,9 @@ export async function update(d, cfg, opts = {}) {
   const cur = currentVersion(d, cfg);
   let dec;
   try {
-    dec = await check(d, cfg);
+    // 開発版の利用中は、常駐の安定版監視が勝手に入れ替えない。
+    if (!opts.dev && !opts.stable && state.channel === "dev") return finish(d, cfg, state, { kind: "none", reason: "開発版を使用中。安定版へ戻すには buresuto --update", current: cur });
+    dec = opts.dev ? await checkDev(d, cfg) : await check(d, cfg, opts.stable && state.channel === "dev");
   } catch (e) {
     return finish(d, cfg, state, { kind: "error", reason: `GitHub に聞けませんでした: ${e.message}` });
   }
@@ -229,7 +251,7 @@ export async function update(d, cfg, opts = {}) {
     say(`取っています: ${dec.tag}(${dec.sha.slice(0, 8)})`);
     d.rm(p.next);
     const url = `https://github.com/${cfg.owner}/${cfg.repo}.git`;
-    let r = d.sh("git", ["clone", "--depth", "1", "--branch", dec.tag, url, p.next]);
+    let r = d.sh("git", ["clone", "--depth", "1", "--branch", opts.dev ? "main" : dec.tag, url, p.next]);
     if (r.code) return finish(d, cfg, state, { kind: "failed", reason: `取れませんでした: ${r.out.slice(-300)}`, tag: dec.tag });
     r = d.sh("git", ["rev-parse", "HEAD"], { cwd: p.next });
     if (r.out.trim() !== dec.sha) {
@@ -239,7 +261,13 @@ export async function update(d, cfg, opts = {}) {
     // 部品: 依存の一覧(package-lock.json)が同じなら、今の物を引き継ぐ(ハードリンク)。違えば入れ直す
     const lockSame = d.exists(path.join(p.app, "package-lock.json")) && sha256(d.readText(path.join(p.app, "package-lock.json"))) === sha256(d.readText(path.join(p.next, "package-lock.json")));
     let ok = false;
-    if (lockSame && d.exists(path.join(p.app, "node_modules"))) ok = d.hardlinkTree(path.join(p.app, "node_modules"), path.join(p.next, "node_modules"));
+    if (lockSame && d.exists(path.join(p.app, "node_modules"))) {
+      // 開発版の試験・ビルドで旧版の依存を変更しない。
+      if (opts.dev) {
+        try { d.copyTree(path.join(p.app, "node_modules"), path.join(p.next, "node_modules")); ok = true; }
+        catch { d.rm(path.join(p.next, "node_modules")); }
+      } else ok = d.hardlinkTree(path.join(p.app, "node_modules"), path.join(p.next, "node_modules"));
+    }
     if (!ok) {
       say("部品を入れています…");
       r = d.sh("npm", ["ci", "--no-audit", "--no-fund"], { cwd: p.next });
@@ -249,7 +277,7 @@ export async function update(d, cfg, opts = {}) {
     if (r.code) return fail(d, cfg, state, p, `Electron を用意できませんでした: ${r.out.slice(-300)}`, dec.tag);
     r = d.sh(process.execPath, ["build.mjs"], { cwd: p.next });
     if (r.code) return fail(d, cfg, state, p, `組み立てに失敗しました: ${r.out.slice(-300)}`, dec.tag);
-    if (cfg.runTests) {
+    if (cfg.runTests || opts.dev) {
       say("試験をしています…");
       r = d.sh("npx", ["tsc", "--noEmit"], { cwd: p.next });
       if (r.code) return fail(d, cfg, state, p, `型の検査に通りません: ${r.out.slice(-300)}`, dec.tag);
@@ -258,6 +286,10 @@ export async function update(d, cfg, opts = {}) {
     }
     d.writeText(prepared, dec.sha);
   }
+  let targetVersion;
+  try { targetVersion = JSON.parse(d.readText(path.join(p.next, "package.json"))).version; }
+  catch { return fail(d, cfg, state, p, "新しい package.json を読めません", dec.tag); }
+  if (!parseVersion(targetVersion) || (!opts.dev && targetVersion !== dec.tag.replace(/^v/, ""))) return fail(d, cfg, state, p, "バージョンが不正です", dec.tag);
   // 次の更新で、検証済みの配布用コピーを開発用チェックアウトと誤認しないようにする。
   d.rm(path.join(p.next, ".git"));
 
@@ -266,7 +298,7 @@ export async function update(d, cfg, opts = {}) {
   for (;;) {
     const status = d.readJson(p.status);
     const go = decideRestart(status, d.now(), cfg, d.alive);
-    if (go.go || opts.now) break;
+    if (go.go || (opts.now && !status?.busy)) break;
     if ((d.now() - started) / 60000 > cfg.maxWaitMinutes) return finish(d, cfg, state, { kind: "waiting", reason: `${go.reason}。${cfg.maxWaitMinutes} 分待ちましたが、止まらないので、次の見回りにします`, tag: dec.tag, current: cur });
     say(`待っています: ${go.reason}`);
     await d.sleep(30000);
@@ -307,14 +339,14 @@ export async function update(d, cfg, opts = {}) {
   while ((d.now() - t0) / 1000 < cfg.verifySeconds) {
     await d.sleep(2000);
     const s = d.readJson(p.status);
-    if (s && s.pid === pid && s.version === dec.tag.replace(/^v/, "")) {
+    if (s && s.pid === pid && s.version === targetVersion) {
       verified = true;
       break;
     }
   }
   if (verified) {
     d.rm(p.old);
-    return finish(d, cfg, state, { kind: "updated", reason: `${cur} → ${dec.tag} に更新しました`, from: cur, to: dec.tag });
+    return finish(d, cfg, { ...state, channel: opts.dev ? "dev" : "stable", installedSha: dec.sha }, { kind: "updated", reason: `${cur} → ${dec.tag} に更新しました`, from: cur, to: dec.tag });
   }
   say("新しい版が立ち上がらなかったので、前の版へ戻します");
   try {
@@ -353,22 +385,38 @@ async function main(argv) {
   if (cmd === "check") {
     const r = await check(d, cfg);
     console.log(JSON.stringify(r, null, 1));
-  } else if (cmd === "update") {
-    const r = await update(d, cfg, { dryRun: rest.includes("--dry-run"), now: rest.includes("--now") });
+  } else if (cmd === "update" || cmd === "update-dev") {
+    // 手動更新と常駐更新の同時実行を防ぐ。flock は Debian/util-linux に含まれる。
+    if (process.env.BURESUTO_UPDATE_LOCKED !== "1") {
+      const dir = path.join(cfg.root, "updater");
+      fs.mkdirSync(dir, { recursive: true });
+      const child = spawnSync("flock", ["-n", "-E", "75", path.join(dir, "update.lock"), process.execPath, process.argv[1], cmd, ...rest], { stdio: "inherit", env: { ...process.env, BURESUTO_UPDATE_LOCKED: "1" } });
+      if (child.status === 75) console.error("別の更新が実行中です");
+      if (child.error) console.error(child.error.message);
+      process.exitCode = child.status ?? 1;
+      return;
+    }
+    const r = await update(d, cfg, { dev: cmd === "update-dev", stable: rest.includes("--stable"), dryRun: rest.includes("--dry-run"), now: rest.includes("--now") });
     console.log(JSON.stringify(r.last, null, 1));
+    if (["failed", "error", "rolledback"].includes(r.last.kind)) process.exitCode = 1;
   } else if (cmd === "status") {
     console.log(JSON.stringify({ current: currentVersion(d, cfg), state: d.readJson(paths(cfg).state), app: d.readJson(paths(cfg).status) }, null, 1));
   } else if (cmd === "watch") {
     for (;;) {
       try {
-        await update(d, cfg, {});
+        // 新しい updater を次の見回りから使い、手動更新と同じロックを通る。
+        await new Promise(resolve => {
+          const child = spawn(process.execPath, [process.argv[1], "update"], { stdio: "inherit" });
+          child.once("error", resolve);
+          child.once("exit", resolve);
+        });
       } catch (e) {
         d.log(`エラー: ${e.message}`);
       }
       await d.sleep(cfg.checkEveryMinutes * 60000);
     }
   } else {
-    console.log("使い方: updater.mjs check | update [--dry-run] [--now] | status | watch");
+    console.log("使い方: updater.mjs check | update [--stable] [--dry-run] [--now] | update-dev [--dry-run] [--now] | status | watch");
     process.exitCode = 2;
   }
 }

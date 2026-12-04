@@ -17,7 +17,8 @@ fi
 [ -f "$ROOT/src/tools/updater/updater.mjs" ] || { echo "$ROOT/src に更新管理がありません。buresuto --update で最新にしてから、もう一度実行してください" >&2; exit 1; }
 [ ! -e "$ROOT/src/.git" ] || { echo "開発用の Git 作業フォルダは更新管理に登録できません" >&2; exit 1; }
 NODE="$ROOT/node/bin/node"; [ -x "$NODE" ] || NODE="$(command -v node)"
-mkdir -p "$(dirname "$UNIT")"
+mkdir -p "$(dirname "$UNIT")" "$ROOT/updater"
+[ -f "$ROOT/updater/updater.mjs" ] || install -m 600 "$ROOT/src/tools/updater/updater.mjs" "$ROOT/updater/updater.mjs"
 cat > "$UNIT" <<UNITFILE
 [Unit]
 Description=BURESUTO の更新管理(承認された新しい版を入れる)
@@ -26,7 +27,7 @@ After=network-online.target
 [Service]
 Type=simple
 Environment="PATH=$ROOT/node/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
-ExecStart="$NODE" "$ROOT/src/tools/updater/updater.mjs" watch
+ExecStart="$NODE" "$ROOT/updater/updater.mjs" watch
 Restart=on-failure
 RestartSec=60
 

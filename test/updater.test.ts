@@ -1,7 +1,7 @@
 // 更新管理(tools/updater/updater.mjs。2026-12-03 修正22)。GitHub・ファイル・プロセスは、すべて作り物に差し替えて、判断と入れ替えの流れを試す
 import { describe, expect, it, vi } from "vitest";
 // @ts-ignore 型の無い .mjs
-import { decideRelease, decideRestart, DEFAULTS, isNewer, parseVersion, update, check } from "../tools/updater/updater.mjs";
+import { decideRelease, decideRestart, DEFAULTS, isNewer, parseVersion, update, check, checkDev } from "../tools/updater/updater.mjs";
 
 // Linux の仮想ファイルシステムは、テストを実行する OS にかかわらず / 区切り。
 vi.mock("node:path", async (importOriginal) => {
@@ -48,7 +48,7 @@ describe("版と承認の判断", () => {
 });
 
 /** 作り物の世界: ファイル(辞書)・時計・プロセス・GitHub */
-function world(opt: { current?: string; rel?: Record<string, unknown>; checks?: unknown; headSha?: string; newAppStarts?: boolean; status?: Record<string, unknown> | null; dev?: boolean; failCmd?: string } = {}) {
+function world(opt: { current?: string; rel?: Record<string, unknown>; checks?: unknown; headSha?: string; newAppStarts?: boolean; status?: Record<string, unknown> | null; dev?: boolean; failCmd?: string; mainChecks?: unknown; mainVersion?: string } = {}) {
   const files = new Map<string, string>();
   const dirs = new Set<string>(["/r/src", "/r/src/node_modules"]);
   files.set("/r/src/package.json", JSON.stringify({ version: opt.current ?? "0.3.0" }));
@@ -75,7 +75,8 @@ function world(opt: { current?: string; rel?: Record<string, unknown>; checks?: 
     api: async (p: string) => {
       if (p.endsWith("/releases/latest")) return opt.rel ?? good();
       if (p.includes("/git/ref/tags/")) return { object: { type: "commit", sha: SHA } };
-      if (p.includes("/check-runs")) return opt.checks ?? pass;
+      if (p.endsWith("/commits/main")) return { sha: SHA };
+      if (p.includes("/check-runs")) return opt.mainChecks ?? opt.checks ?? pass;
       throw new Error("unexpected " + p);
     },
     sh: (cmd: string, args: string[], o: { cwd?: string } = {}) => {
@@ -86,7 +87,7 @@ function world(opt: { current?: string; rel?: Record<string, unknown>; checks?: 
         const to = args[args.length - 1];
         dirs.add(to);
         dirs.add(to + "/.git");
-        files.set(to + "/package.json", JSON.stringify({ version: String(args[args.indexOf("--branch") + 1]).replace(/^v/, "") }));
+        files.set(to + "/package.json", JSON.stringify({ version: args.includes("main") ? (opt.mainVersion ?? opt.current ?? "0.3.0") : String(args[args.indexOf("--branch") + 1]).replace(/^v/, "") }));
         files.set(to + "/package-lock.json", "lock-A");
         return { code: 0, out: "" };
       }
@@ -205,5 +206,35 @@ describe("更新の流れ", () => {
     const r = await check(w.d, cfg);
     expect(r).toMatchObject({ ok: true, tag: "v0.3.1", sha: SHA, current: "0.3.0" });
     expect(w.log).toEqual([]);
+  });
+});
+
+describe("開発更新", () => {
+  const mainPass = { check_runs: ["test", "test-windows"].map(name => ({name, head_sha: SHA, app: {slug: "github-actions"}, status: "completed", conclusion: "success"})) };
+  it("リリースなしで同じ版番号のmainを更新し、次回はコミットIDで判定する", async () => {
+    const w = world({ mainChecks: mainPass });
+    expect(await checkDev(w.d, cfg)).toMatchObject({ok:true,sha:SHA});
+    const r = await update(w.d,cfg,{dev:true});
+    expect(r.last.kind).toBe("updated");
+    expect(r.channel).toBe("dev");
+    expect(w.files.get("/r/src/.prepared")).toBe(SHA);
+    expect(w.log.some(l=>l.includes("git clone --depth 1 --branch main"))).toBe(true);
+    expect((await checkDev(w.d,cfg)).same).toBe(true);
+    expect((await update(w.d,cfg,{})).last.reason).toContain("開発版");
+  });
+  it("mainのCI未完了・失敗は取得しない。releaseチェックは不要",async()=>{
+    const w=world({mainChecks:{check_runs:[]}});
+    expect((await update(w.d,cfg,{dev:true})).last.kind).toBe("waiting");
+    const bad=world({mainChecks:{check_runs:mainPass.check_runs.map(r=>({...r,conclusion:"failure"}))}});
+    expect((await update(bad.d,cfg,{dev:true})).last.kind).toBe("none");
+    expect(bad.log.some(l=>l.startsWith("sh:"))).toBe(false);
+    const releasePending=world({mainChecks:{check_runs:[...mainPass.check_runs,{name:"release",status:"in_progress"}]}});
+    expect((await checkDev(releasePending.d,cfg)).ok).toBe(true);
+  });
+  it("開発版のローカル検査失敗は旧版を保持し、安定版の自動監視は開発版を上書きしない",async()=>{
+    const w=world({mainChecks:mainPass,failCmd:"vitest"});
+    expect((await update(w.d,cfg,{dev:true})).last.kind).toBe("failed");
+    expect(w.launches).toEqual([]);
+    expect(w.files.get("/r/src/package.json")).toContain("0.3.0");
   });
 });
