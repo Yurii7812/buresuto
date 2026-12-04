@@ -20,6 +20,7 @@ import java.util.concurrent.Future
 internal object ChatDelivery {
     private const val JOB_ID = 318
     private const val RETRY_JOB_ID = 319
+    const val SOME_MESSAGES_REJECTED = 422
     val worker = Executors.newSingleThreadExecutor()
     private val safeName = Regex("^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
@@ -66,24 +67,34 @@ internal object ChatDelivery {
                 it.optString("type") == "chat" && it.optString("id").isNotEmpty() && it.optString("id") !in sent
             }
         }.sortedBy { it.optString("at") }
+        var hadRejectedMessages = false
         for (message in messages) {
             if (Thread.currentThread().isInterrupted) return 0
             val id = message.getString("id")
+            if (id in sent) continue
             val body = JSONObject().put("id", id).put("at", message.optString("at")).put("text", message.optString("text"))
             val photo = message.optString("photo")
-            val code = runCatching {
-                if (photo.isNotEmpty()) {
-                    require(safeName.matches(photo) && !photo.contains(".."))
-                    body.put("photo", Base64.encodeToString(File(inbox, photo).readBytes(), Base64.NO_WRAP))
-                    body.put("photo_name", photo)
+            if (photo.isNotEmpty()) {
+                val encoded = runCatching {
+                    if (!safeName.matches(photo) || photo.contains("..")) null
+                    else Base64.encodeToString(File(inbox, photo).readBytes(), Base64.NO_WRAP)
+                }.getOrNull()
+                if (encoded == null) {
+                    hadRejectedMessages = true
+                    continue
                 }
-                post(endpoint, body, network)
-            }.getOrDefault(0)
+                body.put("photo", encoded).put("photo_name", photo)
+            }
+            val code = runCatching { post(endpoint, body, network) }.getOrDefault(0)
+            if (code in setOf(400, 413, 415, SOME_MESSAGES_REJECTED)) {
+                hadRejectedMessages = true
+                continue
+            }
             if (code != 200) return code
             sent.add(id)
             prefs.edit().putString("chatSent", JSONArray(sent.toList()).toString()).apply()
         }
-        return 200
+        return if (hadRejectedMessages) SOME_MESSAGES_REJECTED else 200
     }
 
     private fun post(endpoint: URI, body: JSONObject, network: Network?): Int {
@@ -116,7 +127,7 @@ class ChatDeliveryJob : JobService() {
             handler.post {
                 if (work[params.jobId]?.first === params) {
                     work.remove(params.jobId)
-                    jobFinished(params, code != 200)
+                    jobFinished(params, code != 200 && code != ChatDelivery.SOME_MESSAGES_REJECTED)
                 }
             }
         }

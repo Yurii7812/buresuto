@@ -559,7 +559,8 @@ async function chatFlush() {
         httpWait.set(id, r => ok(r.code));
         Native.sendChatPending(id);
       });
-      if (code !== 200) chatErr = code ? `PC が受け取れませんでした（${code}）` : 'つながっていません。あとで送ります';
+      if (code === 422) chatErr = '一部の投稿を送れませんでした。送れなかった投稿は未送信に残ります';
+      else if (code !== 200) chatErr = code ? `PC が受け取れませんでした（${code}）` : 'つながっていません。あとで送ります';
     }
     // スマホで済みにしたタスク(送れなかった分も)
     for (const id of jget('taskDonePending', [])) {
