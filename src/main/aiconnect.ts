@@ -282,28 +282,32 @@ export class AiConnect {
         if (e) ng2(e);
         else ok(url!);
       };
-      let buf = "";
-      const look = (b: Buffer) => {
-        buf += b.toString();
-        const lines = buf.split("\n");
-        buf = lines.pop() ?? "";
-        for (const l of lines) {
-          let j: { msg?: string; url?: string; err?: string; lvl?: string };
-          try {
-            j = JSON.parse(l);
-          } catch {
-            if (/ERR_NGROK|authentication failed|ERROR/i.test(l)) last = l.trim().slice(0, 200);
-            continue;
-          }
-          if (j.msg === "started tunnel" && j.url) finish(null, j.url.replace(/\/$/, ""));
-          else if (j.err && j.err !== "<nil>") last = String(j.err).split("\n")[0].slice(0, 200);
+      // stdout/stderr are independent streams. A process can exit before both
+      // pipes have delivered their final bytes, so report failure on close.
+      const buffers = { stdout: "", stderr: "" };
+      const line = (l: string) => {
+        let j: { msg?: string; url?: string; err?: string; lvl?: string };
+        try {
+          j = JSON.parse(l);
+        } catch {
+          if (/ERR_NGROK|authentication failed|ERROR/i.test(l)) last = l.trim().slice(0, 200);
+          return;
         }
+        if (j.msg === "started tunnel" && j.url) finish(null, j.url.replace(/\/$/, ""));
+        else if (j.err && j.err !== "<nil>") last = String(j.err).split("\n")[0].slice(0, 200);
       };
-      p.stdout?.on("data", look);
-      p.stderr?.on("data", look);
+      const look = (stream: keyof typeof buffers, b: Buffer) => {
+        buffers[stream] += b.toString();
+        const lines = buffers[stream].split("\n");
+        buffers[stream] = lines.pop() ?? "";
+        for (const l of lines) line(l);
+      };
+      p.stdout?.on("data", (b: Buffer) => look("stdout", b));
+      p.stderr?.on("data", (b: Buffer) => look("stderr", b));
       p.on("error", (e) => finish(new Error("ngrok を動かせませんでした: " + e.message)));
-      p.on("exit", () => {
-        finish(new Error("ngrok が止まりました" + (last ? `: ${last}` : "")));
+      p.on("close", () => {
+        for (const tail of Object.values(buffers)) if (tail) line(tail);
+        finish(new Error("ngrok が止まりました" + (last ? ": " + last : "")));
         if (this.tunnel === p && this.info.public) {
           this.info = { ...this.info, public: null, tunnelError: "ngrok が切れました" };
           this.onInfo(this.info);

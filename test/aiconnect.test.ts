@@ -286,7 +286,8 @@ describe.skipIf(process.platform === "win32")("URL を変わらないように�
     const path = await import("node:path");
     const { AiConnect } = await import("../src/main/aiconnect");
     const fake = path.join(t.dir, "ngrok");
-    writeFileSync(fake, `#!/bin/sh\necho '{"lvl":"eror","msg":"failed to start","err":"authentication failed: The authtoken you specified is invalid."}'\nexit 1\n`);
+    // Final diagnostic on stderr without a trailing newline.
+    writeFileSync(fake, `#!/bin/sh\nprintf '%s' '{"lvl":"eror","msg":"failed to start","err":"authentication failed: The authtoken you specified is invalid."}' >&2\nexit 1\n`);
     chmodSync(fake, 0o755);
     process.env.BURESUTO_TEST = "1";
     process.env.BURESUTO_TEST_TUNNEL = "1";
