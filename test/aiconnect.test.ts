@@ -467,4 +467,32 @@ describe("read_board brief(修正23)", () => {
     await call("place_in_frame", { board_id: ROOT_ID, frame_id: frame, ids: [c] });
     for (const id of b) expect(pos(c).x === pos(id).x && pos(c).y === pos(id).y).toBe(false);
   });
+
+  it("initialize は、道具の一覧が変わったら知らせることを伝える(2026-12-09)", async () => {
+    const r = (await handleMcp({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } }, async () => ({ text: "{}" }), "0")) as { result: { capabilities: { tools: { listChanged: boolean } } } };
+    expect(r.result.capabilities.tools.listChanged).toBe(true);
+  });
+
+  it("GET(text/event-stream)で流れを開いておくと、道具の一覧が変わったときに知らせが届く", async () => {
+    process.env.BURESUTO_TEST = "1";
+    process.env.BURESUTO_TEST_TUNNEL = "1";
+    const { AiConnect } = await import("../src/main/aiconnect");
+    const s = new AiConnect(t.dir, "0.3.0", async () => ({ text: "ok" }), () => {});
+    const info = await s.start("tokSSE", false);
+    const ac = new AbortController();
+    try {
+      const plain = await fetch(info.local!);
+      expect(plain.status).toBe(405); // 流れを頼まない GET は、今までどおり 405
+      const r = await fetch(info.local!, { headers: { accept: "text/event-stream" }, signal: ac.signal });
+      expect(r.status).toBe(200);
+      const reader = r.body!.getReader();
+      await reader.read(); // ": ok"
+      expect(s.notifyToolsChanged()).toBe(1);
+      const got = new TextDecoder().decode((await reader.read()).value);
+      expect(got).toContain("notifications/tools/list_changed");
+    } finally {
+      ac.abort();
+      await s.stop();
+    }
+  });
 });

@@ -127,6 +127,19 @@ const server = new AiConnect(path.join(dir, "bin"), version, async (name, args) 
   phoneSend: acceptPhone,
 });
 
+/** 本体の道具の一覧が変わったら(アプリが新しくなったとき)、つながっている AI に知らせる */
+let toolsHash = "";
+let toolsAt = 0;
+async function watchTools() {
+  if (!config.aiToken || !server.info.on || Date.now() - toolsAt < 5000) return;
+  toolsAt = Date.now();
+  const r = await upstream(`/mcp/${config.aiToken}`, post({ jsonrpc: "2.0", id: 1, method: "tools/list" }));
+  if (!r || r.status !== 200) return;
+  const hash = createHash("sha256").update(r.text).digest("hex");
+  if (toolsHash && hash !== toolsHash) server.notifyToolsChanged();
+  toolsHash = hash;
+}
+
 async function tick() {
   if (closing) return;
   try {
@@ -144,6 +157,7 @@ async function tick() {
       }
     }
     if (server.info.on) await drain(config);
+    await watchTools();
   } catch {
     // 次の見回りで再試行する。認証情報や受信箱の内容はログに残さない。
   } finally {
