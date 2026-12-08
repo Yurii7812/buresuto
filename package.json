@@ -1,7 +1,7 @@
 {
   "name": "buresuto",
   "productName": "buresuto",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "description": "buresuto(ブレスト。旧 ThinkDraw): ページが一つだけの無限キャンバスで考えを書き散らし、束ねて整理するアプリ",
   "main": "dist/main/main.js",
   "desktopName": "buresuto.desktop",
@@ -79,7 +79,12 @@
     },
     "deb": {
       "maintainer": "Yurii7812 <Yurii7812@users.noreply.github.com>",
-      "fpm": ["--replaces", "bresuto", "--conflicts", "bresuto"]
+      "fpm": [
+        "--replaces",
+        "bresuto",
+        "--conflicts",
+        "bresuto"
+      ]
     },
     "win": {
       "target": [
