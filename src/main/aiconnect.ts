@@ -49,6 +49,8 @@ export function imageExt(b: Uint8Array): string | null {
 export class AiConnect {
   private http: Server | null = null;
   private tunnel: ChildProcess | null = null;
+  /** GET で開かれた、サーバーから知らせるための流れ(MCP の SSE)。道具の一覧が変わったら、ここへ知らせる(2026-12-09) */
+  private streams = new Set<ServerResponse>();
   info: AiInfo = { on: false, local: null, public: null };
 
   constructor(
@@ -99,7 +101,15 @@ export class AiConnect {
     return this.info;
   }
 
+  /** 道具の一覧が変わったことを、つながっている AI(claude.ai など)に知らせる。一覧を取り直してくれる */
+  notifyToolsChanged(): number {
+    const msg = `event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", method: "notifications/tools/list_changed" })}\n\n`;
+    for (const r of this.streams) r.write(msg);
+    return this.streams.size;
+  }
+
   async stop(): Promise<void> {
+    this.streams.clear();
     this.tunnel?.kill();
     this.tunnel = null;
     const h = this.http;
@@ -127,8 +137,16 @@ export class AiConnect {
       return void res.end();
     }
     if (okUpload) return void (await this.serveUpload(req, res, query));
+    if (req.method === "GET" && String(req.headers.accept ?? "").includes("text/event-stream")) {
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+      res.write(": ok\n\n");
+      this.streams.add(res);
+      const beat = setInterval(() => res.write(": ping\n\n"), 25_000);
+      res.on("close", () => (clearInterval(beat), this.streams.delete(res)));
+      return;
+    }
     if (req.method === "GET" || req.method === "DELETE") {
-      res.writeHead(405, { allow: "POST" });
+      res.writeHead(405, { allow: "GET, POST" });
       return void res.end();
     }
     if (req.method !== "POST") {

@@ -27,7 +27,7 @@ async function one(m: Rpc, exec: ToolExec, version: string): Promise<unknown | n
       const want = String(m.params?.protocolVersion ?? "");
       return ok({
         protocolVersion: MCP_VERSIONS.includes(want) ? want : MCP_VERSIONS[0],
-        capabilities: { tools: { listChanged: false } },
+        capabilities: { tools: { listChanged: true } },
         serverInfo: { name: "buresuto", title: "BURESUTO", version },
         instructions: AI_INSTRUCTIONS,
       });
