@@ -137,3 +137,20 @@ test("AI が作った画像を、base64 で渡す・アップロードして渡�
   expect(files.some((f) => f.endsWith("collage.png"))).toBe(true);
   expect(files.some((f) => f.endsWith("big.png"))).toBe(true);
 });
+
+test("AI につなぐ: 窓が低くても、ダイアログの中身がはみ出さず、OK ボタンが窓の中に見える(2026-12-09)", async () => {
+  await page.setViewportSize({ width: 1280, height: 600 });
+  await page.locator(".tbtn.share-btn").click();
+  await page.locator(".ctxmenu .item", { hasText: "AI につなぐ" }).click();
+  await page.locator(".ai-modal button", { hasText: "つなぐ" }).click();
+  await expect(page.locator(".ai-modal .ai-state.on")).toBeVisible();
+  const r = await page.evaluate(() => {
+    const m = document.querySelector(".ai-modal")!.getBoundingClientRect();
+    const ok = [...document.querySelectorAll(".ai-modal button")].find((b) => b.textContent === "OK")!.getBoundingClientRect();
+    return { top: m.top, bottom: m.bottom, okBottom: ok.bottom, okTop: ok.top, vh: window.innerHeight };
+  });
+  expect(r.bottom).toBeLessThanOrEqual(r.vh);
+  expect(r.okTop).toBeGreaterThanOrEqual(r.top);
+  expect(r.okBottom).toBeLessThanOrEqual(r.bottom + 1);
+});
+
