@@ -10,6 +10,7 @@ import { phoneSchedule, phoneTasks } from "./phoneagenda";
 import { parseDayGroup } from "./records";
 import { addInboxMessage, inboxBoard, inboxEntries, inboxReplies, markInboxDone } from "./inbox";
 import { DIAGRAM_KINDS, renderDiagram, type DiagramKind } from "./diagram";
+import { safeDiagramSvg } from "./freeformsvg";
 import { LINK_KINDS, ROOT_ID, type LinkKind, type TDNode } from "./types";
 import type { Vault } from "./vault";
 
@@ -53,6 +54,7 @@ export const AI_INSTRUCTIONS = `BURESUTO is the user's note app: an infinite-can
 - Before ANY work (reading for a task, writing, or reorganizing), read the user's manual first: the board titled "AI操作マニュアル" and, inside it, the entry note "ここから読む：AI操作マニュアルの読み方と全体地図" and the numbered "AI向け手順書". read_overview returns them as read_first (id and title) — open those with read_item before anything else, and follow the themed summary notes the entry note points to. If the manual and your habits disagree, the manual wins. Keep the user's words ("私:") apart from your own notes, link new records to related old ones, and never delete a record because it later turns out wrong: add a correction node instead.
 - For ChatGPT-generated images the user asks to put in BURESUTO, use attach_original_image with the original file supplied by ChatGPT. If the original is unavailable, report that. Never substitute a preview, resize, re-encode, or invent a file URL.
 - Use diagrams generously whenever a picture explains better than text (flows, causes, hierarchies, cycles, comparisons, overlaps, amounts): call add_diagram with a few plain lines; the app draws it locally (nothing is sent outside) and puts the JPG on the board, linked to the item it explains. Keep the text nodes too.
+- For custom explanatory diagrams like the diagrams in a chat answer, prefer add_svg_diagram: design a standard SVG with a viewBox, your own shapes, coordinates, curves, arrowheads, text and colors. Combine layouts as needed (not limited to templates). Use concise Japanese labels, readable type, generous margins, restrained semantic colors, and do not overlap text or arrows. The app validates the self-contained SVG, renders it locally to JPG, and saves the SVG source. Use add_diagram for simple automatic layouts. Never send private diagram content to an outside rendering service.
 - For other images, use add_items with image_url or image_base64, or upload the bytes to POST <this server URL, /mcp/ replaced by /upload/>?name=x.png and pass the returned "asset" as image_asset.
 - If the user says "BURESUTOの修正をやっておいて" (or "ブレストの修正やっといて"): open the board titled "BURESUTOの修正" (the user's change-request board; "BURESUTO" is an older name) and read its node "AI向け：ここから読む". Do the red "修正N" items that are not yet grouped (a "修正N" board means done), lowest number first. Write what you did in a brown (fill 2) child node starting with "AIの対応:". When a 修正N is fully implemented, YOU group it (red heading, its requests and your 対応 nodes) as a board "修正N" and put it into the 完了 frame with place_in_frame (frame id only, no coordinates) — do not ask the user whether it is done. If only checks outside the implementation remain (e.g. real-device testing), still group it and write what remains as "まだ:" inside. Leave partly implemented items open.
 - For recent writing, use recent_items. Advance the review checkpoint with mark_recent_items_seen only after reviewing all pages.
@@ -207,6 +209,21 @@ export const AI_TOOLS: { name: string; description: string; inputSchema: Json; r
         link_label: S("label on that line, optional"),
       },
       required: ["board_id", "text"],
+    },
+  },
+  {
+    name: "add_svg_diagram",
+    description: "Draw a freely designed chat-style explanatory diagram as a JPG in BURESUTO. Supply complete standard SVG markup with a viewBox; you control the composition, text, colors, coordinates, paths, shapes, arrows and groups. Supports rect, circle, ellipse, line, polyline, polygon, path, text/tspan, g, defs, marker, gradients and clipPath, with presentation attributes (no CSS style, scripts, external resources, image tags or HTML). Use local url(#id) for arrowheads/gradients. Use a readable font size (e.g. 16–22 on a 640px-wide viewBox), margins, concise labels and a restrained palette. Rendered locally, with source retained. Link to the explanatory item. Use for any custom concept map, mixed diagrams, annotated schematic or visual explanation beyond templates.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        board_id: S("destination board id"),
+        title: S("image caption; put any visible title inside SVG yourself"),
+        svg: S('complete SVG with viewBox, e.g. <svg viewBox="0 0 640 320">...</svg>'),
+        link_to: S("id of the item this diagram explains"),
+        link_label: S("optional label on that line"),
+      },
+      required: ["board_id", "title", "svg"],
     },
   },
   {
@@ -532,7 +549,7 @@ async function run(host: AiHost, name: string, a: Json): Promise<{ out: unknown;
     case "read_item": {
       const n = v.get(str(a.id) ?? "");
       need(n, `item not found: ${a.id}`);
-      return { out: { ...brief(v, n!), body: n!.body, fill: n!.fill ?? 0, color: n!.color, file: n!.file, lines_out: n!.links, lines_in: v.backlinksOf(n!.id) } };
+      return { out: { ...brief(v, n!), body: n!.body, fill: n!.fill ?? 0, color: n!.color, file: n!.file, ...(n!.extra.diagram ? { diagram: n!.extra.diagram } : {}), lines_out: n!.links, lines_in: v.backlinksOf(n!.id) } };
     }
     case "attach_original_image":
       return attachOriginalImage(host, a);
@@ -540,6 +557,8 @@ async function run(host: AiHost, name: string, a: Json): Promise<{ out: unknown;
       return addItems(host, a);
     case "add_diagram":
       return addDiagram(host, a);
+    case "add_svg_diagram":
+      return addSvgDiagram(host, a);
     case "update_items": {
       const ups = Array.isArray(a.updates) ? (a.updates as Json[]) : [];
       need(ups.length, "updates is empty");
@@ -840,6 +859,33 @@ async function attachOriginalImage(host: AiHost, a: Json): Promise<{ out: unknow
     return n.id;
   }));
   return { out: { id, asset: rel, bytes, sha256, reused: false }, changed: "画像1個" };
+}
+
+async function addSvgDiagram(host: AiHost, a: Json): Promise<{ out: unknown; changed?: string }> {
+  const v = host.v;
+  const board = boardOf(v, a.board_id);
+  const title = str(a.title)?.trim() || "図解";
+  need(title.length <= 200, "title is too long");
+  const linkTo = str(a.link_to);
+  if (linkTo) need(v.get(linkTo), "link_to not found: " + linkTo);
+  const d = safeDiagramSvg(str(a.svg) ?? "");
+  need(host.rasterize, "Local JPG renderer is unavailable; update BURESUTO");
+  const url = await host.rasterize!(d.svg, d.width, d.height);
+  need(url.startsWith("data:image/jpeg;base64,"), "Local renderer did not return a JPG");
+  const base = title.replace(/[^\p{L}\p{N}_-]+/gu, "_").slice(0, 60) || "図解";
+  const img = await host.fetchImage(url + "#name=" + encodeURIComponent(base + ".jpg"));
+  need(/\.jpe?g$/i.test(img.rel), "Stored diagram is not a JPG");
+  const id = v.tx(() => {
+    const e = extent(host, board);
+    const n = v.create({ type: "text", group: board, file: img.rel, title, x: e.x0, y: e.y1 + 60 });
+    v.setItemWidth(board, n.id, Math.round(Math.min(720, Math.max(320, d.width * 0.75))));
+    v.setExtra(n.id, { diagram: { kind: "svg", svg: d.svg, width: d.width, height: d.height } });
+    if (linkTo) putLink(v, linkTo, n.id, "line", str(a.link_label));
+    else if (board !== ROOT_ID) putLink(v, board, n.id, "line");
+    tidyBoard(host, board, new Set([n.id]));
+    return n.id;
+  });
+  return { out: { id, kind: "svg", asset: img.rel, format: "jpg", width: d.width, height: d.height }, changed: "図解1個" };
 }
 
 async function addDiagram(host: AiHost, a: Json): Promise<{ out: unknown; changed?: string }> {
