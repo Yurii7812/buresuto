@@ -48,7 +48,7 @@ export const AI_INSTRUCTIONS = `BURESUTO is the user's note app: an infinite-can
 - Before ANY work (reading for a task, writing, or reorganizing), read the user's manual first: the board titled "AI操作マニュアル" and, inside it, the entry note "ここから読む：AI操作マニュアルの読み方と全体地図" and the numbered "AI向け手順書". read_overview returns them as read_first (id and title) — open those with read_item before anything else, and follow the themed summary notes the entry note points to. If the manual and your habits disagree, the manual wins. Keep the user's words ("私:") apart from your own notes, link new records to related old ones, and never delete a record because it later turns out wrong: add a correction node instead.
 - For ChatGPT-generated images the user asks to put in BURESUTO, use attach_original_image with the original file supplied by ChatGPT. If the original is unavailable, report that. Never substitute a preview, resize, re-encode, or invent a file URL.
 - For other images, use add_items with image_url or image_base64, or upload the bytes to POST <this server URL, /mcp/ replaced by /upload/>?name=x.png and pass the returned "asset" as image_asset.
-- If the user says "BURESUTOの修正をやっておいて" (or "ブレストの修正やっといて"): open the board titled "BURESUTOの修正" (the user's change-request board; "BURESUTO" is an older name) and read its node "AI向け：ここから読む". Do the red "修正N" items that are not yet grouped (a "修正N" board means done), lowest number first. Write what you did in a brown (fill 2) child node starting with "AIの対応:". When a 修正N is fully implemented, YOU group it (red heading, its requests and your 対応 nodes) as a board "修正N" and place it in the 完了 frame in number order — do not ask the user whether it is done. If only checks outside the implementation remain (e.g. real-device testing), still group it and write what remains as "まだ:" inside. Leave partly implemented items open.
+- If the user says "BURESUTOの修正をやっておいて" (or "ブレストの修正やっといて"): open the board titled "BURESUTOの修正" (the user's change-request board; "BURESUTO" is an older name) and read its node "AI向け：ここから読む". Do the red "修正N" items that are not yet grouped (a "修正N" board means done), lowest number first. Write what you did in a brown (fill 2) child node starting with "AIの対応:". When a 修正N is fully implemented, YOU group it (red heading, its requests and your 対応 nodes) as a board "修正N" and put it into the 完了 frame with place_in_frame (frame id only, no coordinates) — do not ask the user whether it is done. If only checks outside the implementation remain (e.g. real-device testing), still group it and write what remains as "まだ:" inside. Leave partly implemented items open.
 - For recent writing, use recent_items. Advance the review checkpoint with mark_recent_items_seen only after reviewing all pages.
 - Start with read_overview for the target board, or root if unknown. Search related records with alternatives, a small limit, and compact: true. Read only relevant items. Use list_boards for a whole-vault inventory.
 - Batch new items, references and links in add_items. Omit coordinates to lay out only additions automatically.
@@ -237,6 +237,12 @@ export const AI_TOOLS: { name: string; description: string; inputSchema: Json; r
     name: "move_items",
     description: "Move items from one board into another board (e.g. to group background knowledge into a sub-board).",
     inputSchema: { type: "object", properties: { ids: { type: "array", items: { type: "string" } }, from_board: S("board they are in now"), to_board: S("destination board") }, required: ["ids", "from_board", "to_board"] },
+  },
+  {
+    name: "place_in_frame",
+    description:
+      "Put items that are already on a board into a frame of that board (e.g. a finished 修正N group into the 完了 frame). Give the frame id; the app picks free spots inside it, in number order of the titles, and makes the frame taller if needed — never give coordinates.",
+    inputSchema: { type: "object", properties: { board_id: S("board that holds both the frame and the items"), frame_id: S("the frame's id"), ids: { type: "array", items: { type: "string" } } }, required: ["board_id", "frame_id", "ids"] },
   },
   {
     name: "delete_items",
@@ -665,6 +671,48 @@ async function run(host: AiHost, name: string, a: Json): Promise<{ out: unknown;
       let n = 0;
       v.tx(() => { for (const id of ids) if (setTaskDone(v, id, a.done !== false)) n++; });
       return { out: { changed: n, ...(n < ids.length ? { not_found: ids.length - n } : {}) }, changed: n ? `${n} 個のタスクを直しました` : undefined };
+    }
+    case "place_in_frame": {
+      const b = boardOf(v, a.board_id);
+      const fid = str(a.frame_id) ?? "";
+      need(v.get(fid)?.type === "frame", `not a frame: ${fid}`);
+      const fp0 = v.itemPos(b, fid);
+      need(fp0, `frame is not in board ${b}: ${fid}`);
+      const fp = fp0!;
+      const ids = (Array.isArray(a.ids) ? a.ids : []).map(String).filter((id) => id !== fid);
+      need(ids.length, "ids is empty");
+      for (const id of ids) need(v.itemPos(b, id), `not in board ${b}: ${id}`);
+      const numOf = (id: string) => Number(/(\d+)/.exec(v.get(id)?.title ?? "")?.[1] ?? Infinity);
+      ids.sort((x, y) => numOf(x) - numOf(y));
+      const fs = v.get(fid)!.size ?? { w: 240, h: 160 };
+      const PAD = 12, GAP = 10;
+      const inside = (id: string) => {
+        const p = v.itemPos(b, id)!, z = host.size(b, id);
+        return p.x + z.w / 2 >= fp.x && p.x + z.w / 2 <= fp.x + fs.w && p.y + z.h / 2 >= fp.y && p.y + z.h / 2 <= fp.y + fs.h;
+      };
+      const others = v.itemsOf(b).map((m) => m.id).filter((id) => id !== fid && !ids.includes(id) && inside(id));
+      const taken = others.map((id) => { const p = v.itemPos(b, id)!, z = host.size(b, id); return { x: p.x, y: p.y, w: z.w, h: z.h }; });
+      const cw = Math.max(...ids.map((id) => host.size(b, id).w), ...taken.map((t) => t.w)) + GAP;
+      const ch = Math.max(...ids.map((id) => host.size(b, id).h), ...taken.map((t) => t.h)) + GAP;
+      const cols = Math.max(1, Math.floor((fs.w - PAD * 2 + GAP) / cw));
+      const moves: { id: string; x: number; y: number }[] = [];
+      let maxY = 0, cell = 0;
+      for (const id of ids) {
+        const z = host.size(b, id);
+        for (;; cell++) {
+          const x = fp.x + PAD + (cell % cols) * cw, y = fp.y + PAD + Math.floor(cell / cols) * ch;
+          if (taken.some((t) => x < t.x + t.w && x + z.w > t.x && y < t.y + t.h && y + z.h > t.y)) continue;
+          moves.push({ id, x: Math.round(x), y: Math.round(y) });
+          maxY = Math.max(maxY, y + z.h - fp.y + PAD);
+          cell++;
+          break;
+        }
+      }
+      v.tx(() => {
+        v.move(b, moves);
+        if (maxY > fs.h) v.setFrameSize(fid, fs.w, maxY);
+      });
+      return { out: { placed: moves.length, frame_id: fid }, changed: `${moves.length} 個を枠に入れました` };
     }
     case "tidy": {
       const b = boardOf(v, a.board_id);
