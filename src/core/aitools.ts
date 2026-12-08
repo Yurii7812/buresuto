@@ -868,8 +868,9 @@ async function addItems(host: AiHost, a: Json): Promise<{ out: unknown; changed?
         title: str(it.title) ?? img?.name ?? "",
         body: t === "note" ? str(it.body) ?? "" : "",
         group: g,
-        x: Math.round(num(it.x) ?? e.x1 + 80 + (k % 4) * 30),
-        y: Math.round(num(it.y) ?? e.y0 + k * 40),
+        // 置き場所の無い物は、今ある物の「下」へ(右へ足していくと、1 件ずつ書くたびに横へ伸びていく: 2026-12-09)
+        x: Math.round(num(it.x) ?? e.x0 + (k % 4) * 30),
+        y: Math.round(num(it.y) ?? e.y1 + 60 + k * 40),
         color: col(it.color) ?? 0,
         fill: col(it.fill) || undefined,
         file: img?.rel,
@@ -884,7 +885,7 @@ async function addItems(host: AiHost, a: Json): Promise<{ out: unknown; changed?
       const g = quote.group.startsWith("\u0000") ? ids[keys.get(quote.group.slice(1))!] : quote.group;
       if (v.itemPos(g, quote.id)) continue;
       const e = extent(host, g);
-      if (!v.addRef(g, quote.id, Math.round(quote.x ?? e.x1 + 60), Math.round(quote.y ?? e.y0))) continue;
+      if (!v.addRef(g, quote.id, Math.round(quote.x ?? e.x0), Math.round(quote.y ?? e.y1 + 60))) continue;
       quoted.push(quote.id);
       touched.add(g);
       if (quote.x === undefined || quote.y === undefined) markFresh(g, quote.id);
