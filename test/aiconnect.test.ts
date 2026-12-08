@@ -449,4 +449,22 @@ describe("read_board brief(修正23)", () => {
     expect(r.json.lines).toContainEqual([a, b]);
     expect(r.text).not.toContain('"x"');
   });
+
+  it("place_in_frame: 枠の id だけで、枠の中の空きへ番号順に入れる。座標は渡さない", async () => {
+    const b = (await call("add_items", { board_id: ROOT_ID, items: [{ type: "text", title: "修正12" }, { type: "text", title: "修正3" }, { type: "text", title: "修正20" }] })).json.added.map((a: { id: string }) => a.id);
+    const frame = v.create({ type: "frame", title: "完了", group: ROOT_ID, x: 5000, y: 5000 }).id;
+    v.setFrameSize(frame, 140, 60);
+    const r = await call("place_in_frame", { board_id: ROOT_ID, frame_id: frame, ids: b });
+    expect(r.json.placed).toBe(3);
+    const pos = (id: string) => v.itemPos(ROOT_ID, id)!;
+    // 3, 12, 20 の順
+    const order = [...b].sort((p, q) => pos(p).y - pos(q).y || pos(p).x - pos(q).x);
+    expect(order.map((id: string) => v.get(id)!.title)).toEqual(["修正3", "修正12", "修正20"]);
+    for (const id of b) { expect(pos(id).x).toBeGreaterThanOrEqual(5000); expect(pos(id).x).toBeLessThan(5140); expect(pos(id).y).toBeGreaterThanOrEqual(5000); }
+    expect(v.get(frame)!.size!.h).toBeGreaterThan(60); // 入りきらなければ下へ広げる
+    // 2 回目は、すでに入っている物を避ける
+    const c = (await call("add_items", { board_id: ROOT_ID, items: [{ type: "text", title: "修正21" }] })).json.added[0].id;
+    await call("place_in_frame", { board_id: ROOT_ID, frame_id: frame, ids: [c] });
+    for (const id of b) expect(pos(c).x === pos(id).x && pos(c).y === pos(id).y).toBe(false);
+  });
 });

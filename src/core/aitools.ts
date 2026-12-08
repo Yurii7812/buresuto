@@ -239,6 +239,12 @@ export const AI_TOOLS: { name: string; description: string; inputSchema: Json; r
     inputSchema: { type: "object", properties: { ids: { type: "array", items: { type: "string" } }, from_board: S("board they are in now"), to_board: S("destination board") }, required: ["ids", "from_board", "to_board"] },
   },
   {
+    name: "place_in_frame",
+    description:
+      "Put items that are already on a board into a frame of that board (e.g. a finished 修正N group into the 完了 frame). Give the frame id; the app picks free spots inside it, in number order of the titles, and makes the frame taller if needed — never give coordinates.",
+    inputSchema: { type: "object", properties: { board_id: S("board that holds both the frame and the items"), frame_id: S("the frame's id"), ids: { type: "array", items: { type: "string" } } }, required: ["board_id", "frame_id", "ids"] },
+  },
+  {
     name: "delete_items",
     description: "Delete items (they go to the vault's trash and can be restored with Ctrl+Z). Only when the user asks.",
     inputSchema: { type: "object", properties: { ids: { type: "array", items: { type: "string" } } }, required: ["ids"] },
@@ -665,6 +671,48 @@ async function run(host: AiHost, name: string, a: Json): Promise<{ out: unknown;
       let n = 0;
       v.tx(() => { for (const id of ids) if (setTaskDone(v, id, a.done !== false)) n++; });
       return { out: { changed: n, ...(n < ids.length ? { not_found: ids.length - n } : {}) }, changed: n ? `${n} 個のタスクを直しました` : undefined };
+    }
+    case "place_in_frame": {
+      const b = boardOf(v, a.board_id);
+      const fid = str(a.frame_id) ?? "";
+      need(v.get(fid)?.type === "frame", `not a frame: ${fid}`);
+      const fp0 = v.itemPos(b, fid);
+      need(fp0, `frame is not in board ${b}: ${fid}`);
+      const fp = fp0!;
+      const ids = (Array.isArray(a.ids) ? a.ids : []).map(String).filter((id) => id !== fid);
+      need(ids.length, "ids is empty");
+      for (const id of ids) need(v.itemPos(b, id), `not in board ${b}: ${id}`);
+      const numOf = (id: string) => Number(/(\d+)/.exec(v.get(id)?.title ?? "")?.[1] ?? Infinity);
+      ids.sort((x, y) => numOf(x) - numOf(y));
+      const fs = v.get(fid)!.size ?? { w: 240, h: 160 };
+      const PAD = 12, GAP = 10;
+      const inside = (id: string) => {
+        const p = v.itemPos(b, id)!, z = host.size(b, id);
+        return p.x + z.w / 2 >= fp.x && p.x + z.w / 2 <= fp.x + fs.w && p.y + z.h / 2 >= fp.y && p.y + z.h / 2 <= fp.y + fs.h;
+      };
+      const others = v.itemsOf(b).map((m) => m.id).filter((id) => id !== fid && !ids.includes(id) && inside(id));
+      const taken = others.map((id) => { const p = v.itemPos(b, id)!, z = host.size(b, id); return { x: p.x, y: p.y, w: z.w, h: z.h }; });
+      const cw = Math.max(...ids.map((id) => host.size(b, id).w), ...taken.map((t) => t.w)) + GAP;
+      const ch = Math.max(...ids.map((id) => host.size(b, id).h), ...taken.map((t) => t.h)) + GAP;
+      const cols = Math.max(1, Math.floor((fs.w - PAD * 2 + GAP) / cw));
+      const moves: { id: string; x: number; y: number }[] = [];
+      let maxY = 0, cell = 0;
+      for (const id of ids) {
+        const z = host.size(b, id);
+        for (;; cell++) {
+          const x = fp.x + PAD + (cell % cols) * cw, y = fp.y + PAD + Math.floor(cell / cols) * ch;
+          if (taken.some((t) => x < t.x + t.w && x + z.w > t.x && y < t.y + t.h && y + z.h > t.y)) continue;
+          moves.push({ id, x: Math.round(x), y: Math.round(y) });
+          maxY = Math.max(maxY, y + z.h - fp.y + PAD);
+          cell++;
+          break;
+        }
+      }
+      v.tx(() => {
+        v.move(b, moves);
+        if (maxY > fs.h) v.setFrameSize(fid, fs.w, maxY);
+      });
+      return { out: { placed: moves.length, frame_id: fid }, changed: `${moves.length} 個を枠に入れました` };
     }
     case "tidy": {
       const b = boardOf(v, a.board_id);
