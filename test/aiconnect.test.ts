@@ -97,6 +97,18 @@ describe("AI への最初の説明", () => {
   });
 });
 
+describe("置き場所の無い物の並べ方", () => {
+  it("1 件ずつ何度書いても、ボードが横へ伸びない(下へ足す)(2026-12-09)", async () => {
+    const day = v.create({ type: "group", title: "2026-12-05", group: ROOT_ID, x: 0, y: 0 });
+    v.create({ type: "text", title: "2026-12-05 の記録", group: day.id, x: 0, y: 0 });
+    for (let i = 0; i < 12; i++) await call("add_items", { board_id: day.id, items: [{ title: `私：${i} 件目の実況の書き込み。長めの文で幅を取る` }] });
+    const items = v.itemsOf(day.id);
+    const xs = items.map((m) => m.x);
+    expect(items.length).toBe(13);
+    expect(Math.max(...xs) - Math.min(...xs)).toBeLessThan(1500);
+  });
+});
+
 describe("AI の道具", () => {
   it("孤立する新規ノードは所属先に接続する", async () => {
     const group = v.create({ type: "group", title: "記録", group: ROOT_ID, x: 0, y: 0 });
