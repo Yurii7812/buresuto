@@ -83,6 +83,8 @@ describe("AI への最初の説明", () => {
     expect(AI_INSTRUCTIONS).toContain("BURESUTOの修正をやっておいて");
     expect(AI_INSTRUCTIONS).toContain("AI向け：ここから読む");
     expect(AI_INSTRUCTIONS).toContain("AIの対応:");
+    expect(AI_INSTRUCTIONS).toContain("YOU group it");
+    expect(AI_INSTRUCTIONS).not.toContain("is the user's decision");
   });
 
   it("read_overview は AI操作マニュアルと入口ノートを read_first として最初に返す(2026-12-09 修正35)", async () => {
