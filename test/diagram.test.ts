@@ -35,6 +35,12 @@ describe("書き方を読む", () => {
     expect(t.nodes).toEqual(["根", "子1", "孫", "子2"]);
     expect(t.edges).toEqual([[0, 1], [1, 2], [0, 3]]);
   });
+  it("折り返しで、閉じ括弧を行頭に置かない", async () => {
+    const { wrap, estimateWidth } = await import("../src/core/diagram");
+    const ls = wrap("どう作るか（チャンク化？）", estimateWidth("どう作るか（チャンク化？", 16), 16, estimateWidth);
+    expect(ls.every((l) => !/^[)）]/.test(l))).toBe(true);
+    expect(ls.join("")).toBe("どう作るか（チャンク化？）");
+  });
   it("table: 区切り行は無視", () => {
     expect(parseTable("|a|b|\n|---|---|\n|1|2|")).toEqual([["a", "b"], ["1", "2"]]);
   });

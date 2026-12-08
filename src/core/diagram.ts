@@ -69,7 +69,14 @@ export function wrap(s: string, maxW: number, px: number, m: Measure): string[] 
     }
     out.push(line.trimEnd());
   }
-  return out;
+  // 行頭に閉じ括弧・句読点を置かない(前の行へ寄せる)
+  for (let i = 1; i < out.length; i++) {
+    while (out[i] && /^[)）」』】〕〉》、。，．,.!?！？ー・：:]/u.test(out[i])) {
+      out[i - 1] += out[i][0];
+      out[i] = out[i].slice(1);
+    }
+  }
+  return out.filter((l, i) => l || i === 0);
 }
 
 function textBlock(lines: string[], cx: number, top: number, px: number, opts: { bold?: boolean; color?: string; anchor?: "middle" | "start" } = {}): string {
