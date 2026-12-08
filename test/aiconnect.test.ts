@@ -84,6 +84,17 @@ describe("AI への最初の説明", () => {
     expect(AI_INSTRUCTIONS).toContain("AI向け：ここから読む");
     expect(AI_INSTRUCTIONS).toContain("AIの対応:");
   });
+
+  it("read_overview は AI操作マニュアルと入口ノートを read_first として最初に返す(2026-12-09 修正35)", async () => {
+    const { AI_INSTRUCTIONS } = await import("../src/core/aitools");
+    expect(AI_INSTRUCTIONS).toContain("ここから読む");
+    expect(AI_INSTRUCTIONS).toContain("read_first");
+    const manual = v.create({ type: "group", title: "AI操作マニュアル", group: ROOT_ID, x: 0, y: 0 });
+    const entry = v.create({ type: "note", title: "ここから読む：AI操作マニュアルの読み方と全体地図", group: manual.id, x: 0, y: 0 });
+    const r = (await call("read_overview", {})).json as { read_first?: { manual: { id: string }; entry?: { id: string } } };
+    expect(r.read_first?.manual.id).toBe(manual.id);
+    expect(r.read_first?.entry?.id).toBe(entry.id);
+  });
 });
 
 describe("AI の道具", () => {

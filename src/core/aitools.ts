@@ -45,7 +45,7 @@ export const AI_INSTRUCTIONS = `BURESUTO is the user's note app: an infinite-can
 - Items are connected by lines (links). Lines make the structure; the user's boards are usually trees/maps around a central item.
 - Colors 1-8 = red, orange, yellow, green, teal, blue, purple, pink. "fill" is the background color of the text; the user marks genre/category headings with fill 4 (green) and the main hub with fill 1 (red). "color" is the text color.
 - The user writes in Japanese. Write new content in Japanese unless asked otherwise.
-- Before working, find and read the board titled "AI操作マニュアル" (the user's own rules for AI; search for it). Keep the user's words ("私:") apart from your own notes, link new records to related old ones, and never delete a record because it later turns out wrong: add a correction node instead.
+- Before ANY work (reading for a task, writing, or reorganizing), read the user's manual first: the board titled "AI操作マニュアル" and, inside it, the entry note "ここから読む：AI操作マニュアルの読み方と全体地図" and the numbered "AI向け手順書". read_overview returns them as read_first (id and title) — open those with read_item before anything else, and follow the themed summary notes the entry note points to. If the manual and your habits disagree, the manual wins. Keep the user's words ("私:") apart from your own notes, link new records to related old ones, and never delete a record because it later turns out wrong: add a correction node instead.
 - For ChatGPT-generated images the user asks to put in BURESUTO, use attach_original_image with the original file supplied by ChatGPT. If the original is unavailable, report that. Never substitute a preview, resize, re-encode, or invent a file URL.
 - For other images, use add_items with image_url or image_base64, or upload the bytes to POST <this server URL, /mcp/ replaced by /upload/>?name=x.png and pass the returned "asset" as image_asset.
 - If the user says "BURESUTOの修正をやっておいて" (or "ブレストの修正やっといて"): open the board titled "BURESUTOの修正" (the user's change-request board; "BURESUTO" is an older name) and read its node "AI向け：ここから読む". Do the red "修正N" items that are not yet grouped (a "修正N" board means done), lowest number first. Write what you did in a brown (fill 2) child node starting with "AIの対応:". Whether an item counts as done is the user's decision.
@@ -62,7 +62,7 @@ export const AI_INSTRUCTIONS = `BURESUTO is the user's note app: an infinite-can
 - Day boards (記録 › year › month › date) have a center (the date) with five branches: 予定 / 記録 / 相談 / 調べもの / 決定. Put live notes short under 記録 in time order; put the content of consultations and research on the topic's own board and leave only a summary plus a line here.
 - On a big board, read_board with brief: true first, then read_item only what you need.
 - Tasks are checklist lines on any board; read them with tasks_read, add with task_add (due/time when known), finish with task_done. A task from the inbox goes through task_add.
-- "受信箱やって" = sort the inbox: inbox_read, do what each entry asks (tasks, consultations, 修正N, notes on the right board), then inbox_done with where it went and a short reply (the reply is shown on the user's phone).`;
+- "受信箱やって" = sort the inbox: inbox_read, do what each entry asks (tasks, consultations, 修正N, notes on the right board), then inbox_done with where it went and a short reply (the reply is shown on the user's phone). Every entry you handled MUST be marked with inbox_done — never leave one "new" after doing its work. Finish by checking that inbox_done returns remaining_new 0 (or that the remaining ones are ones you deliberately left for the user, and say so).`;
 
 type Json = Record<string, unknown>;
 const S = (d: string) => ({ type: "string", description: d });
@@ -418,7 +418,13 @@ async function run(host: AiHost, name: string, a: Json): Promise<{ out: unknown;
         return [...new Set(ranked)].slice(0, max).map(identify);
       };
       const subjects = here.filter((n) => n.type === "group");
+      // AI操作マニュアルを最初に読ませる入口（2026-12-09 修正35）
+      const manual = v.itemsOf(ROOT_ID).map((m) => v.get(m.id)!).find((n) => n.type === "group" && n.title === "AI操作マニュアル");
+      const manualItems = manual ? nodes(manual.id) : [];
+      const entry = manualItems.find((n) => n.type === "note" && n.title.startsWith("ここから読む"));
+      const steps = manualItems.find((n) => n.title.startsWith("AI向け手順書"));
       return { out: {
+        ...(manual ? { read_first: { note: "Read these before any work (the user's manual for AI).", manual: identify(manual), ...(entry ? { entry: identify(entry) } : {}), ...(steps ? { steps: identify(steps) } : {}) } } : {}),
         ...identify(group),
         parents: v.parentsOf(b).slice(0, 4).map((id) => identify(v.get(id)!)),
         summary: overview(here, 4),
@@ -609,7 +615,10 @@ async function run(host: AiHost, name: string, a: Json): Promise<{ out: unknown;
           else bad.push(id);
         }
       });
-      return { out: { done: n, ...(bad.length ? { not_inbox_entries: bad } : {}) }, changed: n ? `受信箱の ${n} 件を振り分けました` : undefined };
+      // 済みにし忘れが見えるように、まだ新しいままの件数を返す(0 になるまで)
+      let remaining = 0;
+      v.tx(() => (remaining = inboxEntries(v).filter((e) => e.mark.status === "new").length));
+      return { out: { done: n, remaining_new: remaining, ...(bad.length ? { not_inbox_entries: bad } : {}) }, changed: n ? `受信箱の ${n} 件を振り分けました` : undefined };
     }
     // ---- スマホとのやりとり(MCP からは呼べない。main がスマホの入口から呼ぶ) ----
     case "_phone_send": {
