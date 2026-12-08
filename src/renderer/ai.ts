@@ -30,26 +30,23 @@ function diagramTextWidth(s: string, px: number, bold = false): number {
 
 /** 図解の SVG を、白地の JPG(2 倍の解像度)にする */
 async function svgToJpeg(svg: string, width: number, height: number): Promise<string> {
-  const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
-  try {
-    const img = new Image();
-    await new Promise<void>((ok, ng) => {
-      img.onload = () => ok();
-      img.onerror = () => ng(new Error("SVG を描けなかった"));
-      img.src = url;
-    });
-    const scale = Math.min(2, 8000 / Math.max(width, height));
-    const c = document.createElement("canvas");
-    c.width = Math.round(width * scale);
-    c.height = Math.round(height * scale);
-    const ctx = c.getContext("2d")!;
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, c.width, c.height);
-    ctx.drawImage(img, 0, 0, c.width, c.height);
-    return c.toDataURL("image/jpeg", 0.92);
-  } finally {
-    URL.revokeObjectURL(url);
-  }
+  // blob: の URL は、画面の安全設定(CSP の img-src)で止められる。data: は許可されているので、こちらで読む(2026-12-09 実機で「SVG を描けなかった」)
+  const url = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+  const img = new Image();
+  await new Promise<void>((ok, ng) => {
+    img.onload = () => ok();
+    img.onerror = () => ng(new Error("SVG を描けなかった"));
+    img.src = url;
+  });
+  const scale = Math.min(2, 8000 / Math.max(width, height));
+  const c = document.createElement("canvas");
+  c.width = Math.round(width * scale);
+  c.height = Math.round(height * scale);
+  const ctx = c.getContext("2d")!;
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.drawImage(img, 0, 0, c.width, c.height);
+  return c.toDataURL("image/jpeg", 0.92);
 }
 
 export class AiBridge {
