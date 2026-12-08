@@ -99,6 +99,12 @@ export function markInboxDone(v: Vault, nodeId: string, dest: string, reply = ""
     v.update(nodeId, { fill: 0 });
     const at = v.itemPos(b, nodeId)!;
     const text = `→ ${dest}` + (reply ? `: ${reply}` : "");
+    // もう済み印があれば、返事のノードを増やさず書き直す(2回呼んでも1つだけ)
+    const old = v.itemsOf(b).map((i) => v.get(i.id)).find((x) => x && !x.id.startsWith("ref") && x.extra?.inboxReply === m.id);
+    if (old) {
+      v.update(old.id, { title: text });
+      return;
+    }
     const r = v.create({ type: "text", title: text, group: b, x: at.x + 420, y: at.y, fill: 2 });
     v.setExtra(r.id, { inboxReply: m.id });
     v.addLink(nodeId, r.id, "arrow");

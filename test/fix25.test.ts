@@ -45,6 +45,16 @@ describe("受信箱(core)", () => {
     // 返事のノードは書き込みに数えない
     expect(inboxEntries(v).length).toBe(1);
   });
+
+  it("2 回済みにしても返事のノードは 1 つだけ。2 回目は返事を書き直す(2026-12-09)", () => {
+    const a = addInboxMessage(v, { id: "m1", at: "2026-12-04 10:00:00", text: "牛乳を買う" });
+    expect(markInboxDone(v, a, "タスク", "入れました")).toBe(true);
+    const before = v.itemsOf(inboxBoard(v)!).length;
+    expect(markInboxDone(v, a, "買い物", "買い物のリストへ移しました")).toBe(true);
+    expect(v.itemsOf(inboxBoard(v)!).length).toBe(before);
+    expect(v.get(v.get(a)!.links[0].to)!.title).toBe("→ 買い物: 買い物のリストへ移しました");
+    expect(v.get(a)!.links.length).toBe(1);
+  });
 });
 
 describe("受信箱(MCP の道具)", () => {
@@ -55,7 +65,7 @@ describe("受信箱(MCP の道具)", () => {
     expect(r.json.entries.map((e: { text: string }) => e.text)).toEqual(["牛乳を買う", "本を読む"]);
     const d = v.undoDepth();
     const done = await call("inbox_done", { done: [{ id: a, dest: "タスク", reply: "入れました" }, { id: "nope", dest: "x" }] });
-    expect(done.json).toEqual({ done: 1, not_inbox_entries: ["nope"] });
+    expect(done.json).toEqual({ done: 1, remaining_new: 1, not_inbox_entries: ["nope"] });
     expect(v.undoDepth()).toBe(d + 1);
     expect((await call("inbox_read", {})).json.entries.length).toBe(1);
     expect((await call("_phone_updates", {})).json.replies[0]).toMatchObject({ id: "m1", reply: "入れました" });
