@@ -87,6 +87,35 @@ export function resolveSrc(src: string): string {
 const urlKey = new PluginKey<DecorationSet>("urlcards");
 const titleCache = new Map<string, string | null>();
 
+/** 本文の中の、書いただけの URL(https://…)を、押すと開くリンクにする(2026-12-09 利用者「ノートの中の URL も押したら開く」)。
+ * 書き換えはしない(見た目だけ)。すでにリンクになっている所・コードの中は、そのまま */
+export function findBareUrls(text: string): { from: number; to: number; url: string }[] {
+  const out: { from: number; to: number; url: string }[] = [];
+  for (const m of text.matchAll(/https?:\/\/[^\s<>"'`、。）」』】]+/g)) {
+    const url = m[0].replace(/[.,;:!?)\]]+$/, "");
+    if (url.length > 8) out.push({ from: m.index!, to: m.index! + url.length, url });
+  }
+  return out;
+}
+
+function autoLinkPlugin(): Plugin {
+  const build = (doc: PMNode): DecorationSet => {
+    const decos: Decoration[] = [];
+    doc.descendants((node, pos, parent) => {
+      if (node.type.name === "code_block") return false;
+      if (!node.isText || !node.text || parent?.type.name === "code_block") return true;
+      if (node.marks.some((m) => m.type.name === "link" || m.type.name === "code")) return true;
+      for (const u of findBareUrls(node.text)) decos.push(Decoration.inline(pos + u.from, pos + u.to, { nodeName: "a", href: u.url, class: "autourl" }));
+      return true;
+    });
+    return DecorationSet.create(doc, decos);
+  };
+  return new Plugin({
+    state: { init: (_c, st) => build(st.doc), apply: (tr, old) => (tr.docChanged ? build(tr.doc) : old) },
+    props: { decorations(st) { return this.getState(st); } },
+  });
+}
+
 function urlCardPlugin(): Plugin {
   const build = (doc: PMNode, view?: EditorView) => {
     const decos: Decoration[] = [];
@@ -313,6 +342,7 @@ export class BodyPopup {
         }),
         keymap(baseKeymap),
         urlCardPlugin(),
+        autoLinkPlugin(),
         placeholderPlugin(T.bodyPlaceholder),
         ...(noteKind(n) ? [keepKindPlugin(noteKind(n)!)] : []),
       ],
@@ -456,6 +486,13 @@ export class BodyPopup {
       }
       e.preventDefault();
       e.stopPropagation();
+      const href0 = a.getAttribute("href") ?? "";
+      // 外のページの URL は、押したらすぐ開く(吹き出しを挟まない)
+      if (/^https?:\/\//i.test(href0)) {
+        this.hideBubble();
+        api().openExternal(href0);
+        return;
+      }
       const id = hrefToNodeId(a.getAttribute("href") ?? "");
       if (id && (id === ROOT_ID || this.host.vault.get(id)?.type === "group")) {
         this.hideBubble();
