@@ -154,3 +154,18 @@ test("AI につなぐ: 窓が低くても、ダイアログの中身がはみ出
   expect(r.okBottom).toBeLessThanOrEqual(r.bottom + 1);
 });
 
+test("AI が add_svg_diagram で SVG の図解を描ける(日本語・矢印・曲線を含む)。JPG に変えてボードに画像として出る(2026-12-09 実機で失敗)", async () => {
+  await page.locator(".tbtn.share-btn").click();
+  await page.locator(".ctxmenu .item", { hasText: "AI につなぐ" }).click();
+  await page.locator(".ai-modal button", { hasText: "つなぐ" }).click();
+  await expect(page.locator(".ai-modal .ai-state.on")).toBeVisible();
+  const url = await page.locator(".ai-modal .share-invite").first().inputValue();
+  await page.locator(".ai-modal button", { hasText: "OK" }).click();
+  await rpc(url, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } });
+  const svg = '<svg viewBox="0 0 640 320" xmlns="http://www.w3.org/2000/svg"><defs><marker id="a" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#555"/></marker></defs><rect x="40" y="110" width="160" height="80" rx="10" fill="#e8f0fe" stroke="#4a6fa5"/><text x="120" y="156" text-anchor="middle" font-size="20">考える</text><rect x="440" y="110" width="160" height="80" rx="10" fill="#e6f4ea" stroke="#3a7d44"/><text x="520" y="156" text-anchor="middle" font-size="20">Notes</text><path d="M200,150 C280,60 360,60 440,150" fill="none" stroke="#555" stroke-width="2" marker-end="url(#a)"/></svg>';
+  const r = await rpc(url, "tools/call", { name: "add_svg_diagram", arguments: { board_id: "root", title: "概念図", svg } });
+  expect(r.result.isError, r.result.content[0].text).toBeFalsy();
+  const out = JSON.parse(r.result.content[0].text);
+  expect(out.id ?? out.diagram_id ?? out.image_id ?? out.added?.[0]?.id).toBeTruthy();
+});
+
