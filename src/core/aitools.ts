@@ -9,6 +9,7 @@ import { addTask, collectTasks, setTaskDone } from "./tasks";
 import { phoneSchedule, phoneTasks } from "./phoneagenda";
 import { parseDayGroup } from "./records";
 import { addInboxMessage, inboxBoard, inboxEntries, inboxReplies, markInboxDone } from "./inbox";
+import { DIAGRAM_KINDS, renderDiagram, type DiagramKind } from "./diagram";
 import { LINK_KINDS, ROOT_ID, type LinkKind, type TDNode } from "./types";
 import type { Vault } from "./vault";
 
@@ -34,6 +35,10 @@ export interface AiHost {
   /** URL の画像を取ってきて添付にする。保管フォルダの中の場所(assets/…)を返す */
   fetchImage(url: string): Promise<{ rel: string; name: string }>;
   fetchOriginalImage?(input: OriginalImageInput): Promise<VerifiedImage>;
+  /** 図解(add_diagram)の文字の幅を測る。無ければ見積もる */
+  textWidth?(s: string, px: number): number;
+  /** SVG を白地の JPG(data: URL)にする。無ければ SVG のまま保存する */
+  rasterize?(svg: string, width: number, height: number): Promise<string>;
 }
 
 export const COLOR_NAMES = ["", "red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"];
@@ -47,6 +52,7 @@ export const AI_INSTRUCTIONS = `BURESUTO is the user's note app: an infinite-can
 - The user writes in Japanese. Write new content in Japanese unless asked otherwise.
 - Before ANY work (reading for a task, writing, or reorganizing), read the user's manual first: the board titled "AI操作マニュアル" and, inside it, the entry note "ここから読む：AI操作マニュアルの読み方と全体地図" and the numbered "AI向け手順書". read_overview returns them as read_first (id and title) — open those with read_item before anything else, and follow the themed summary notes the entry note points to. If the manual and your habits disagree, the manual wins. Keep the user's words ("私:") apart from your own notes, link new records to related old ones, and never delete a record because it later turns out wrong: add a correction node instead.
 - For ChatGPT-generated images the user asks to put in BURESUTO, use attach_original_image with the original file supplied by ChatGPT. If the original is unavailable, report that. Never substitute a preview, resize, re-encode, or invent a file URL.
+- Use diagrams generously whenever a picture explains better than text (flows, causes, hierarchies, cycles, comparisons, overlaps, amounts): call add_diagram with a few plain lines; the app draws it locally (nothing is sent outside) and puts the JPG on the board, linked to the item it explains. Keep the text nodes too.
 - For other images, use add_items with image_url or image_base64, or upload the bytes to POST <this server URL, /mcp/ replaced by /upload/>?name=x.png and pass the returned "asset" as image_asset.
 - If the user says "BURESUTOの修正をやっておいて" (or "ブレストの修正やっといて"): open the board titled "BURESUTOの修正" (the user's change-request board; "BURESUTO" is an older name) and read its node "AI向け：ここから読む". Do the red "修正N" items that are not yet grouped (a "修正N" board means done), lowest number first. Write what you did in a brown (fill 2) child node starting with "AIの対応:". When a 修正N is fully implemented, YOU group it (red heading, its requests and your 対応 nodes) as a board "修正N" and put it into the 完了 frame with place_in_frame (frame id only, no coordinates) — do not ask the user whether it is done. If only checks outside the implementation remain (e.g. real-device testing), still group it and write what remains as "まだ:" inside. Leave partly implemented items open.
 - For recent writing, use recent_items. Advance the review checkpoint with mark_recent_items_seen only after reviewing all pages.
@@ -176,6 +182,31 @@ export const AI_TOOLS: { name: string; description: string; inputSchema: Json; r
         layout: { type: "string", enum: ["new", "all", "none"], description: "after adding: lay out only the new items (default), the whole board, or nothing" },
       },
       required: ["board_id"],
+    },
+  },
+  {
+    name: "add_diagram",
+    description:
+      "Draw a clear diagram from a few plain lines and put it on a board as a JPG image (drawn inside the app; nothing is sent to outside services). " +
+      "Use it often: whenever a flow, cause, hierarchy, cycle, comparison, overlap or amount is easier to see than to read. kind (guessed when omitted): " +
+      "flow — one edge per line \"A -> B\", chains \"A -> B -> C\", edge label \"A -> B : 理由\", \"A <-> B\" both ways, \"A -- B\" no arrow, a line without arrows is a box; plain lines without arrows become steps in order. " +
+      "tree — indented outline (spaces/tabs or \"- \"); top lines are roots. cycle — one step per line, back to the first; \"中心: X\" goes in the middle. " +
+      "table — rows with \"|\" between cells, first row is the header (good for comparisons and matrices). venn — \"A: x, y\" per set (2–3 sets), \"A&B: z\" for overlaps. " +
+      "bars — \"label: number unit\" per line (real numbers only; say in note if they are estimates). Wrap *text* in asterisks to emphasize a box; \\n breaks a line. " +
+      "link_to connects the image to the item it explains. Returns the image id.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        board_id: S("board to put the diagram on"),
+        title: S("title drawn at the top of the diagram, also the image caption"),
+        kind: { type: "string", enum: [...DIAGRAM_KINDS], description: "flow, tree, cycle, table, venn or bars (guessed from text when omitted)" },
+        text: S("the content, one line per edge/item/row as described"),
+        direction: { type: "string", enum: ["TB", "LR"], description: "flow/tree direction: TB top-to-bottom (flow default), LR left-to-right (tree default)" },
+        note: S("small note under the diagram (source, 'numbers are estimates', etc.), optional"),
+        link_to: S("id of the item this diagram explains (a line is drawn to it), optional"),
+        link_label: S("label on that line, optional"),
+      },
+      required: ["board_id", "text"],
     },
   },
   {
@@ -507,6 +538,8 @@ async function run(host: AiHost, name: string, a: Json): Promise<{ out: unknown;
       return attachOriginalImage(host, a);
     case "add_items":
       return addItems(host, a);
+    case "add_diagram":
+      return addDiagram(host, a);
     case "update_items": {
       const ups = Array.isArray(a.updates) ? (a.updates as Json[]) : [];
       need(ups.length, "updates is empty");
@@ -807,6 +840,51 @@ async function attachOriginalImage(host: AiHost, a: Json): Promise<{ out: unknow
     return n.id;
   }));
   return { out: { id, asset: rel, bytes, sha256, reused: false }, changed: "画像1個" };
+}
+
+async function addDiagram(host: AiHost, a: Json): Promise<{ out: unknown; changed?: string }> {
+  const v = host.v;
+  const board = boardOf(v, a.board_id);
+  const text = str(a.text) ?? "";
+  need(text.trim(), "text is empty");
+  need(text.length <= 20000, "text is too long");
+  const kind = str(a.kind);
+  need(kind === undefined || (DIAGRAM_KINDS as readonly string[]).includes(kind), `kind must be one of ${DIAGRAM_KINDS.join(", ")}`);
+  const direction = a.direction === "LR" || a.direction === "TB" ? a.direction : undefined;
+  const linkTo = str(a.link_to);
+  if (linkTo) need(v.get(linkTo), `link_to not found: ${linkTo}`);
+  const title = str(a.title)?.trim();
+  const d = renderDiagram({ kind: kind as DiagramKind | undefined, text, title, direction, note: str(a.note) }, host.textWidth);
+  const base = (title || "図解").replace(/[^\p{L}\p{N}_-]+/gu, "_").slice(0, 60) || "図解";
+  let url: string;
+  let ext: string;
+  if (host.rasterize) {
+    url = await host.rasterize(d.svg, d.width, d.height);
+    ext = ".jpg";
+  } else {
+    const bytes = new TextEncoder().encode(d.svg);
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    url = "data:image/svg+xml;base64," + btoa(bin);
+    ext = ".svg";
+  }
+  let img: { rel: string; name: string };
+  try {
+    img = await host.fetchImage(`${url}#name=${encodeURIComponent(base + ext)}`);
+  } catch (e) {
+    throw new ToolError(`could not store the diagram: ${(e as Error).message}`);
+  }
+  const id = v.tx(() => {
+    const e = extent(host, board);
+    const n = v.create({ type: "text", group: board, file: img.rel, title: title || "図解", x: e.x0, y: e.y1 + 60 });
+    // 図は読める大きさで置く(普通の画像の既定 240 では小さい)
+    v.setItemWidth(board, n.id, Math.round(Math.min(720, Math.max(320, d.width * 0.75))));
+    v.setExtra(n.id, { diagram: { kind: d.kind, text, ...(direction ? { direction } : {}), ...(str(a.note) ? { note: str(a.note) } : {}) } });
+    if (linkTo) putLink(v, linkTo, n.id, "line", str(a.link_label));
+    tidyBoard(host, board, new Set([n.id]));
+    return n.id;
+  });
+  return { out: { id, kind: d.kind, asset: img.rel, format: ext.slice(1), width: d.width, height: d.height }, changed: "図解1個" };
 }
 
 async function addItems(host: AiHost, a: Json): Promise<{ out: unknown; changed?: string }> {

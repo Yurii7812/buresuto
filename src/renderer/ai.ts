@@ -17,6 +17,41 @@ function textWidth(s: string, px: number): number {
   return measureCtx.measureText(s).width;
 }
 
+const DIAGRAM_FONT = `'Noto Sans CJK JP','Noto Sans JP','Hiragino Sans','Yu Gothic','Meiryo',sans-serif`;
+let diagramCtx: CanvasRenderingContext2D | null = null;
+/** 図解(add_diagram)の文字の幅。SVG と同じ書体で測る */
+function diagramTextWidth(s: string, px: number, bold = false): number {
+  diagramCtx ??= document.createElement("canvas").getContext("2d");
+  if (!diagramCtx) return s.length * px;
+  diagramCtx.font = `${bold ? "bold " : ""}${px}px ${DIAGRAM_FONT}`;
+  // 太字・書体の違いで少しはみ出さないよう、少し余裕を持たせる
+  return diagramCtx.measureText(s).width * 1.06;
+}
+
+/** 図解の SVG を、白地の JPG(2 倍の解像度)にする */
+async function svgToJpeg(svg: string, width: number, height: number): Promise<string> {
+  const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
+  try {
+    const img = new Image();
+    await new Promise<void>((ok, ng) => {
+      img.onload = () => ok();
+      img.onerror = () => ng(new Error("SVG を描けなかった"));
+      img.src = url;
+    });
+    const scale = Math.min(2, 8000 / Math.max(width, height));
+    const c = document.createElement("canvas");
+    c.width = Math.round(width * scale);
+    c.height = Math.round(height * scale);
+    const ctx = c.getContext("2d")!;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL("image/jpeg", 0.92);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 export class AiBridge {
   info: AiInfo = { on: false, local: null, public: null };
   private dialogRefresh: (() => void) | null = null;
@@ -65,6 +100,8 @@ export class AiBridge {
       labelSize: (label, size) => ({ w: textWidth(label, size) + 14, h: size * 1.2 + 6 }),
       fetchImage: (url) => api().aiFetchImage(url),
       fetchOriginalImage: (file) => api().aiFetchOriginalImage(file),
+      textWidth: (s, px) => diagramTextWidth(s, px),
+      rasterize: svgToJpeg,
     };
   }
 
