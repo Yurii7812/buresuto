@@ -1341,3 +1341,6 @@ body.capturing .canvas-organize { visibility: hidden; }
 .task-text:hover { text-decoration: underline; }
 .task-when { font-variant-numeric: tabular-nums; font-size: 13px; white-space: nowrap; }
 .task-where { max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 書いただけの URL: 押すと開く */
+.ProseMirror a.autourl { color: var(--accent); text-decoration: underline; cursor: pointer; }
